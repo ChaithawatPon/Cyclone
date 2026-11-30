@@ -1,0 +1,93 @@
+//! Turns a source file into a new file of another kind, next to the source. Never overwrites.
+
+use crate::formats::Kind;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Convert `src` to `target`. Returns the path of the new file.
+pub fn convert(src: &Path, target: Kind) -> Result<PathBuf, String> {
+    let from = Kind::from_path(src).ok_or("unsupported file type")?;
+    if !from.targets().contains(&target) {
+        return Err(format!("cannot convert {} to {}", from.label(), target.label()));
+    }
+    let out = free_path(src, target);
+    match target.sips_name() {
+        Some(name) => run_sips(src, name, &out)?,
+        None => run_office(src, &out)?,
+    }
+    Ok(out)
+}
+
+/// `name.ext`, or `name 2.ext`, `name 3.ext`... when taken.
+fn free_path(src: &Path, target: Kind) -> PathBuf {
+    let dir = src.parent().unwrap_or(Path::new("."));
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("converted");
+    let ext = target.extension();
+    let mut out = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while out.exists() {
+        out = dir.join(format!("{stem} {n}.{ext}"));
+        n += 1;
+    }
+    out
+}
+
+fn run_sips(src: &Path, format: &str, out: &Path) -> Result<(), String> {
+    let result = Command::new("/usr/bin/sips")
+        .args(["-s", "format", format])
+        .arg(src)
+        .arg("--out")
+        .arg(out)
+        .output()
+        .map_err(|e| format!("cannot run sips: {e}"))?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(format!("sips failed: {}", String::from_utf8_lossy(&result.stderr).trim()))
+    }
+}
+
+fn run_office(src: &Path, out: &Path) -> Result<(), String> {
+    let result = office2pdf::convert(src).map_err(|e| format!("office2pdf failed: {e}"))?;
+    std::fs::write(out, result.pdf).map_err(|e| format!("cannot write PDF: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cyclone-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn free_path_skips_existing() {
+        let d = temp_dir("free");
+        let src = d.join("a.png");
+        std::fs::write(d.join("a.jpg"), b"x").unwrap();
+        assert_eq!(free_path(&src, Kind::Jpeg), d.join("a 2.jpg"));
+    }
+
+    #[test]
+    fn png_to_jpeg_via_sips_keeps_source() {
+        let d = temp_dir("sips");
+        let src = d.join("a.png");
+        // 1x1 PNG
+        let png: [u8; 67] = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+            0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
+            0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        ];
+        std::fs::write(&src, png).unwrap();
+        let out = convert(&src, Kind::Jpeg).unwrap();
+        assert_eq!(out, d.join("a.jpg"));
+        assert!(out.exists() && src.exists());
+    }
+
+    #[test]
+    fn rejects_unsupported_pair() {
+        assert!(convert(Path::new("a.pdf"), Kind::Png).is_err());
+    }
+}

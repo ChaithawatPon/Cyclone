@@ -1,0 +1,32 @@
+# Cyclone
+
+A macOS menu-bar utility. While you drag a file in Finder, holding Shift opens a wheel under the cursor. Dropping the file on a slice converts it to that format.
+
+## Language
+
+**Wheel**:
+The borderless radial menu that appears under the cursor during a Shift-drag. It is made of slices.
+_Avoid_: Menu, popup, overlay
+
+**Slice**:
+One wedge of the Wheel, standing for one target format.
+_Avoid_: Wedge, button, item
+
+**Source file**:
+The file being dragged. Its type decides which slices the Wheel offers, and its own format does not appear as a slice.
+_Avoid_: Input, original (when a file name is meant)
+
+**Convert**:
+Turn a Source file into another format. The result is a new file next to the Source file; the Source file is never changed.
+_Avoid_: Transform, export
+
+**Shift-drag**:
+Holding Shift while dragging a Source file in Finder. It is the only way to open the Wheel.
+_Avoid_: Summon, trigger
+
+**Image**:
+A Source file in PNG, JPEG, HEIC or GIF.
+
+**Document**:
+A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file with no slices.
+_Avoid_: Office file
