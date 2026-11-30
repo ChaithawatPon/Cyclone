@@ -1,6 +1,5 @@
 //! The Wheel: a borderless, non-activating panel that draws one slice per target format.
 //! It only displays. The caller passes the cursor point to `hover`.
-#![allow(dead_code)] // wired into main by the Shift-drag monitor issue
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;

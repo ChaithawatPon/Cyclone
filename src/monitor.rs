@@ -125,8 +125,10 @@ pub fn start(handler: impl Fn(DragEvent) + 'static) -> Monitor {
     use std::{cell::RefCell, ptr::NonNull, rc::Rc};
 
     let machine = RefCell::new(Machine::default());
+    // changeCount of the drag pasteboard at mouse-down; it still holds the previous drag until a new one starts.
+    let baseline = std::cell::Cell::new(0isize);
     let on_event = Rc::new(move |event: &NSEvent| {
-        if let Some(input) = read_input(event) {
+        if let Some(input) = read_input(event, &baseline) {
             // Borrow ends before the handler runs, so the handler may re-enter safely.
             let out = machine.borrow_mut().feed(input);
             if let Some(ev) = out {
@@ -156,32 +158,41 @@ pub fn start(handler: impl Fn(DragEvent) + 'static) -> Monitor {
 }
 
 /// Turn an NSEvent into an `Input`, reading the cursor and the drag pasteboard.
-fn read_input(event: &objc2_app_kit::NSEvent) -> Option<Input> {
+fn read_input(event: &objc2_app_kit::NSEvent, baseline: &std::cell::Cell<isize>) -> Option<Input> {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
     let p = NSEvent::mouseLocation();
     let point = (p.x, p.y);
     let shift = event.modifierFlags().contains(NSEventModifierFlags::Shift);
     Some(match event.r#type() {
-        NSEventType::LeftMouseDown => Input::Down { point },
-        NSEventType::LeftMouseDragged => Input::Dragged { point, shift, files: drag_files() },
+        NSEventType::LeftMouseDown => {
+            baseline.set(drag_pasteboard().changeCount());
+            Input::Down { point }
+        }
+        NSEventType::LeftMouseDragged => Input::Dragged { point, shift, files: drag_files(baseline.get()) },
         NSEventType::FlagsChanged => Input::Flags {
             point,
             shift,
             button_down: NSEvent::pressedMouseButtons() & 1 != 0,
-            files: drag_files(),
+            files: drag_files(baseline.get()),
         },
         NSEventType::LeftMouseUp => Input::Up { point },
         _ => return None,
     })
 }
 
-/// Supported files on the `drag` pasteboard.
-// shortcut: reads the pasteboard on every drag event; add a changeCount check if it shows in profiles.
-fn drag_files() -> Vec<PathBuf> {
+fn drag_pasteboard() -> objc2::rc::Retained<objc2_app_kit::NSPasteboard> {
+    objc2_app_kit::NSPasteboard::pasteboardWithName(unsafe { objc2_app_kit::NSPasteboardNameDrag })
+}
+
+/// Supported files on the `drag` pasteboard, only if it changed since mouse-down (else it is a stale earlier drag).
+fn drag_files(baseline: isize) -> Vec<PathBuf> {
     use crate::formats::Kind;
-    use objc2_app_kit::{NSPasteboard, NSPasteboardNameDrag, NSPasteboardTypeFileURL};
+    use objc2_app_kit::NSPasteboardTypeFileURL;
     use objc2_foundation::NSURL;
-    let pb = NSPasteboard::pasteboardWithName(unsafe { NSPasteboardNameDrag });
+    let pb = drag_pasteboard();
+    if pb.changeCount() == baseline {
+        return Vec::new();
+    }
     let Some(items) = pb.pasteboardItems() else { return Vec::new() };
     items
         .iter()

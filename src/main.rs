@@ -52,7 +52,8 @@ fn main() {
         let wheel = wheel.clone();
         move |event| match event {
             DragEvent::Start { point, files } => {
-                if let Some(kind) = files.first().and_then(|f| Kind::from_path(f)) {
+                // A PDF has no slices; then nothing is shown and Drop picks nothing.
+                if let Some(kind) = files.first().and_then(|f| Kind::from_path(f)).filter(|k| !k.targets().is_empty()) {
                     wheel.show(point, kind.targets());
                 }
             }
@@ -64,12 +65,19 @@ fn main() {
                 let picked = wheel.hover(point);
                 wheel.hide();
                 if let Some(target) = picked {
-                    for file in files {
-                        std::thread::spawn(move || match convert::convert(&file, target) {
-                            Ok(out) => eprintln!("converted: {}", out.display()),
-                            Err(e) => eprintln!("convert failed for {}: {e}", file.display()),
-                        });
-                    }
+                    // One thread, files in order: two files can map to the same output name, which must not race.
+                    // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.
+                    std::thread::spawn(move || {
+                        for file in files {
+                            if !Kind::from_path(&file).is_some_and(|k| k.targets().contains(&target)) {
+                                continue;
+                            }
+                            match convert::convert(&file, target) {
+                                Ok(out) => eprintln!("converted: {}", out.display()),
+                                Err(e) => eprintln!("convert failed for {}: {e}", file.display()),
+                            }
+                        }
+                    });
                 }
             }
         }
