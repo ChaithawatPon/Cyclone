@@ -1,0 +1,60 @@
+# Cyclone: architecture
+
+One Rust crate, one binary, five source files. See `CONTEXT.md` for goals and decisions.
+
+## Flow
+
+```text
+Finder drag + Shift
+        |
+   monitor.rs   NSEvent monitors -> state machine -> DragEvent
+        |
+     main.rs    receives DragEvent, drives the Wheel
+        |
+    wheel.rs    shows slices, reports which slice is under the cursor
+        |  (drop)
+   convert.rs   sips or office2pdf, writes the new file next to the source
+```
+
+## Files
+
+- `src/main.rs`: starts the app and connects the pieces. Sets the Accessory activation policy (no Dock icon), checks Accessibility permission, creates the menu-bar item with Quit, creates the Wheel, starts the monitor, runs `NSApplication`. The only place that knows all other modules.
+- `src/formats.rs`: `Kind` enum (Png, Jpeg, Heic, Gif, Docx, Xlsx, Pptx, Pdf). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::targets()` to the slices the Wheel offers. Pure, no AppKit.
+- `src/convert.rs`: `convert(src, target) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then runs `/usr/bin/sips` for images or `office2pdf::convert` for documents. Pure of AppKit, runs on any thread.
+- `src/monitor.rs`: `Machine` is a plain state machine (`feed(Input) -> Option<DragEvent>`) with unit tests. A thin layer registers a global and a local NSEvent monitor, turns events into `Input`, reads file URLs from the drag pasteboard, and calls the handler. Dropping `Monitor` removes the monitors.
+- `src/wheel.rs`: `Wheel` is a borderless, non-activating `NSPanel` with a custom `NSView`. `show(center, targets)`, `hover(point) -> Option<Kind>`, `hide()`. `slice_at` is pure geometry with unit tests. Slice 0 is at 12 o'clock and slices run clockwise. The panel ignores the mouse; the caller passes the cursor point in.
+- `examples/wheel.rs`: manual check that shows the Wheel for four seconds.
+- `scripts/build-app.sh`: release build, copies the binary into `build/Cyclone.app`, writes `Info.plist` with `LSUIElement`, ad-hoc `codesign`.
+- `legacy-swift/`: the old Swift app, reference only.
+
+## Events
+
+`DragEvent` has four cases: `Start` (Shift pressed during a drag of supported files), `Move`, `Cancel` (Shift released or drag ended without a drop), `Drop`. Points are screen coordinates from `NSEvent::mouseLocation`.
+
+`main.rs` maps them:
+- `Start`: show the Wheel with the targets of the first file.
+- `Move`: update the hover highlight.
+- `Cancel`: hide the Wheel.
+- `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Results go to stderr.
+
+## Threads
+
+AppKit objects (`Wheel`, `Monitor`, the status item) live on the main thread only. Conversions run on background threads and touch only file paths.
+
+## External tools and permissions
+
+- `/usr/bin/sips`: built into macOS, used for all image conversion.
+- `office2pdf` crate: pure Rust, brings in Typst. About 61 MB of the release binary.
+- Accessibility permission: needed to see Shift during a drag. If missing, the app opens System Settings.
+
+## Dependencies
+
+`objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `office2pdf`. No others. Adding one needs Pon's approval.
+
+## Known gaps
+
+- Errors only print to stderr. There is no on-screen notification yet.
+- The pasteboard is read on every drag event (marked `shortcut:` in `monitor.rs`).
+- Slice colours come from a hash of the label, so JPEG and HEIC look alike.
+- Wheel above full-screen apps and multi-screen are untested.
+- No automated test for the AppKit layer.
