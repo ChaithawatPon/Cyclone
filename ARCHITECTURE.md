@@ -1,6 +1,6 @@
 # Cyclone: architecture
 
-One Rust crate, one binary, five source files. See `CONTEXT.md` for goals and decisions.
+One Rust crate, one binary, six source files. See `CONTEXT.md` for goals and decisions.
 
 ## Flow
 
@@ -18,9 +18,10 @@ Finder drag + Shift
 
 ## Files
 
-- `src/main.rs`: starts the app and connects the pieces. Sets the Accessory activation policy (no Dock icon), checks Accessibility permission, creates the menu-bar item with Quit, creates the Wheel, starts the monitor, runs `NSApplication`. The only place that knows all other modules.
-- `src/formats.rs`: `Kind` enum (Png, Jpeg, Docx, Xlsx, Pptx, Pdf). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::targets(tools)` to the slices the Wheel offers (at most `MAX_SLICES`, 8). `Tools` is empty until the tool detector (#9) fills it. Pure, no AppKit.
-- `src/convert.rs`: `convert(src, target) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then runs `/usr/bin/sips` for images or `office2pdf::convert` for documents. Pure of AppKit, runs on any thread.
+- `src/main.rs`: starts the app and connects the pieces. Sets the Accessory activation policy (no Dock icon), checks Accessibility permission, detects optional tools, creates the menu-bar item (missing-tool lines, Quit), creates the Wheel, starts the monitor, runs `NSApplication`. The only place that knows all other modules.
+- `src/formats.rs`: `Kind` enum (Png, Jpeg, Docx, Xlsx, Pptx, Pdf). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::targets(tools)` to the slices the Wheel offers (at most `MAX_SLICES`, 8).  Pure, no AppKit.
+- `src/tools.rs`: `Tools` says which optional tools (LibreOffice, ffmpeg, pandoc) are installed. `Tools::detect()` looks in the brew and app folders once at launch; `missing()` gives the names and brew commands the menu shows. It never installs anything.
+- `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then runs `/usr/bin/sips` for images or `office2pdf::convert` for documents. Pure of AppKit, runs on any thread.
 - `src/monitor.rs`: `Machine` is a plain state machine (`feed(Input) -> Option<DragEvent>`) with unit tests. A thin layer registers a global and a local NSEvent monitor, turns events into `Input`, reads file URLs from the drag pasteboard (only if its change count moved since mouse-down, so a stale earlier drag is ignored), and calls the handler. Dropping `Monitor` removes the monitors.
 - `src/wheel.rs`: `Wheel` is a borderless, non-activating `NSPanel` with a custom `NSView`. `show(center, targets)`, `hover(point) -> Option<Kind>`, `hide()`. `slice_at` is pure geometry with unit tests. Slice 0 is at 12 o'clock and slices run clockwise. The panel ignores the mouse; the caller passes the cursor point in.
 - `examples/wheel.rs`: manual check that shows the Wheel for four seconds.

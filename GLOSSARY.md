@@ -30,3 +30,7 @@ A Source file in PNG or JPEG.
 **Document**:
 A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file with no slices.
 _Avoid_: Office file
+
+**Optional tool**:
+A program Pon installs with brew (LibreOffice, ffmpeg, pandoc). Cyclone only detects it. A Slice that needs a missing Optional tool is hidden.
+_Avoid_: Plugin, dependency

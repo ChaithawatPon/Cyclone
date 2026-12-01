@@ -1,13 +1,14 @@
 //! Turns a source file into a new file of another kind, next to the source. Never overwrites.
 
-use crate::formats::{Kind, Tools};
+use crate::formats::Kind;
+use crate::tools::Tools;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Convert `src` to `target`. Returns the path of the new file.
-pub fn convert(src: &Path, target: Kind) -> Result<PathBuf, String> {
+pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String> {
     let from = Kind::from_path(src).ok_or("unsupported file type")?;
-    if !from.targets(Tools::default()).contains(&target) {
+    if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
     let out = free_path(src, target);
@@ -83,7 +84,7 @@ mod tests {
         let d = temp_dir("sips");
         let src = d.join("a.png");
         std::fs::write(&src, TINY_PNG).unwrap();
-        let out = convert(&src, Kind::Jpeg).unwrap();
+        let out = convert(&src, Kind::Jpeg, Tools::default()).unwrap();
         assert_eq!(out, d.join("a.jpg"));
         assert!(out.exists() && src.exists());
     }
@@ -93,13 +94,13 @@ mod tests {
         let d = temp_dir("pdf");
         let src = d.join("a.png");
         std::fs::write(&src, TINY_PNG).unwrap();
-        let out = convert(&src, Kind::Pdf).unwrap();
+        let out = convert(&src, Kind::Pdf, Tools::default()).unwrap();
         assert_eq!(out, d.join("a.pdf"));
         assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
     }
 
     #[test]
     fn rejects_unsupported_pair() {
-        assert!(convert(Path::new("a.pdf"), Kind::Png).is_err());
+        assert!(convert(Path::new("a.pdf"), Kind::Png, Tools::default()).is_err());
     }
 }
