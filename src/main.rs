@@ -53,8 +53,9 @@ fn main() {
         move |event| match event {
             DragEvent::Start { point, files } => {
                 // A PDF has no slices; then nothing is shown and Drop picks nothing.
-                if let Some(kind) = files.first().and_then(|f| Kind::from_path(f)).filter(|k| !k.targets(Tools::default()).is_empty()) {
-                    wheel.show(point, &kind.targets(Tools::default()));
+                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(Tools::default()));
+                if let Some(targets) = targets.filter(|t| !t.is_empty()) {
+                    wheel.show(point, &targets);
                 }
             }
             DragEvent::Move { point } => {

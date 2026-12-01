@@ -59,7 +59,7 @@ impl Kind {
         matches!(self, Kind::Png | Kind::Jpeg)
     }
 
-    /// Name `sips -s format` expects for the output kind.
+    /// Name `sips -s format` expects when writing this kind. Only used for image sources.
     pub fn sips_name(self) -> Option<&'static str> {
         match self {
             Kind::Png => Some("png"),

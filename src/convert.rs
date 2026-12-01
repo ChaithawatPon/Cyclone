@@ -11,9 +11,10 @@ pub fn convert(src: &Path, target: Kind) -> Result<PathBuf, String> {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
     let out = free_path(src, target);
-    match target.sips_name().filter(|_| from.is_image()) {
-        Some(name) => run_sips(src, name, &out)?,
-        None => run_office(src, &out)?,
+    if from.is_image() {
+        run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?;
+    } else {
+        run_office(src, &out)?;
     }
     Ok(out)
 }
