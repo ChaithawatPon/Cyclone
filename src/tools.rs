@@ -25,6 +25,11 @@ impl Tools {
         Tools { libreoffice: has("soffice"), ffmpeg: has("ffmpeg"), pandoc: has("pandoc") }
     }
 
+    /// Full path of an installed tool, for the backends that run it.
+    pub fn find(name: &str) -> Option<PathBuf> {
+        DIRS.iter().map(|d| PathBuf::from(d).join(name)).find(|p| p.is_file())
+    }
+
     /// (name, brew command) for each tool that was not found.
     pub fn missing(self) -> Vec<(&'static str, &'static str)> {
         let mut out = Vec::new();
