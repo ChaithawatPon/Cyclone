@@ -22,4 +22,14 @@ open build/Cyclone.app
 
 The build is ad-hoc signed, not notarized. If Gatekeeper blocks it, run the binary at `build/Cyclone.app/Contents/MacOS/Cyclone`.
 
+## Command line
+
+The same binary converts without Finder, for testing. Several files at once work, and each gets its own line of output:
+
+```bash
+Cyclone=build/Cyclone.app/Contents/MacOS/Cyclone
+$Cyclone targets report.pdf        # slices it offers: txt docx pptx
+$Cyclone convert docx a.pdf b.pdf  # exit code 1 if any file failed
+```
+
 Tests that need LibreOffice or `ffmpeg` skip when the tool is missing. The AppKit layer (Wheel, monitor, menu) is checked by hand in Finder.

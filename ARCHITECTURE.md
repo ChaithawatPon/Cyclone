@@ -1,6 +1,6 @@
 # Cyclone: architecture
 
-One Rust crate, one binary, ten source files. See `CONTEXT.md` for goals and decisions.
+One Rust crate, one binary, eleven source files. See `CONTEXT.md` for goals and decisions.
 
 ## Flow
 
@@ -19,10 +19,11 @@ Finder drag + Shift
 ## Files
 
 - `src/main.rs`: starts the app and connects the pieces. Sets the Accessory activation policy (no Dock icon), checks Accessibility permission (an `NSTimer` re-checks every 2 s: on a grant it starts a new monitor, and the first menu line shows the status), detects optional tools, creates the menu-bar item (missing-tool lines, Quit), creates the Wheel, starts the monitor, runs `NSApplication`. The only place that knows all other modules.
-- `src/formats.rs`: `Kind` enum (images, documents, text, data, audio, video). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::hue()` to its fixed slice colour (a table, no two alike), and `Kind::targets(tools)` to the slices the Wheel offers (at most `MAX_SLICES`, 8).  Pure, no AppKit.
+- `src/formats.rs`: `Kind` enum (images, documents, text, data, audio, video). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::hue()` to its fixed slice colour (a table, no two alike), and `Kind::targets(tools)` to the slices the Wheel offers, and `common_targets(kinds, tools)` to the slices that fit every file of a multi-file drag (at most `MAX_SLICES`, 8).  Pure, no AppKit.
 - `src/tools.rs`: `Tools::find(name)` gives the full path a backend runs. `Tools` says which optional tools (LibreOffice, ffmpeg, pandoc) are installed. `Tools::detect()` looks in the brew and app folders once at launch; `missing()` gives the names and brew commands the menu shows. It never installs anything.
 - `src/data.rs`: CSV to JSON and JSON to CSV in plain Rust, no parser crate. CSV values become JSON strings. JSON must be an array of flat objects.
 - `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then picks a backend from the pair: `/usr/bin/sips` (images), `/usr/bin/textutil` (TXT, RTF, HTML, DOCX), `pdftext.rs` (PDF to TXT, and PDF to DOCX through a temporary TXT and `textutil`), `data.rs` (CSV, JSON), and the optional tools: LibreOffice (every document to PDF, ODT, ODP, XLSX to CSV, CSV to XLSX, PDF to PPTX (Impress import, one slide per page), DOCX to ODT, PPTX to ODP), `pandoc` (Markdown), `ffmpeg` (audio and video). Markdown to PDF goes through a temporary DOCX (pandoc) and LibreOffice. A backend that needs an optional tool is reachable only when `targets(tools)` offered the pair. Pure of AppKit, runs on any thread.
+- `src/cli.rs`: command line mode of the same binary. `cyclone targets <file>...` and `cyclone convert <ext> <file>...` call `convert` for each file and print one line each (exit 0 all fine, 1 a conversion failed, 2 bad usage). `main.rs` runs it before any AppKit setup when the first argument is a command.
 - `src/access.rs`: `is_trusted()` (AXIsProcessTrusted), `open_settings()`, `status_line(trusted)` for the menu, and `change(was, now) -> Change` (`Granted`, `Revoked`, `None`), pure and unit tested.
 - `src/pdftext.rs`: `text(path)` reads a PDF's text through PDFKit (a system framework) with plain `objc2` messages, so no PDF crate. A PDF with no text (a scan) is an error.
 - `src/notify.rs`: `show(title, body)` posts a notification through `/usr/bin/osascript` (no crate). `failure_text(file, target, error)` builds the one-line body, cut at 200 characters. Used for conversion errors.
@@ -36,7 +37,7 @@ Finder drag + Shift
 `DragEvent` has four cases: `Start` (Shift pressed during a drag of supported files), `Move`, `Cancel` (Shift released or drag ended without a drop), `Drop`. Points are screen coordinates from `NSEvent::mouseLocation`.
 
 `main.rs` maps them:
-- `Start`: show the Wheel with the targets of the first file.
+- `Start`: show the Wheel with the slices common to all dragged files (`common_targets`).
 - `Move`: update the hover highlight.
 - `Cancel`: hide the Wheel.
 - `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Each failure goes to stderr and to a notification.

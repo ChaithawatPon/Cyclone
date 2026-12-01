@@ -161,10 +161,6 @@ fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         cmd.arg("--infilter=impress_pdf_import");
     }
-    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
-    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-        cmd.arg("--infilter=impress_pdf_import");
-    }
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
     let ran = finish(cmd.output(), "LibreOffice");
     let made = dir.join(src.file_stem().unwrap_or_default()).with_extension(target.extension());
@@ -331,21 +327,6 @@ mod tests {
         assert!(out.exists() && src.exists());
     }
 
-    #[test]
-    fn pdf_to_docx_with_libreoffice() {
-        let tools = Tools::detect();
-        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
-            return;
-        }
-        let d = temp_dir("lo");
-        let txt = d.join("a.txt");
-        std::fs::write(&txt, "hello libreoffice").unwrap();
-        let pdf = convert(&txt, Kind::Pdf, tools).unwrap();
-        let docx = convert(&pdf, Kind::Docx, tools).unwrap();
-        assert!(docx.exists() && pdf.exists());
-    }
-
-    /// Every pair the Wheel can offer, run on real files. Needs LibreOffice and ffmpeg; pandoc pairs run only if installed.
     #[test]
     fn every_offered_pair_converts_real_files() {
         let tools = Tools::detect();
