@@ -31,6 +31,9 @@ Cyclone=build/Cyclone.app/Contents/MacOS/Cyclone
 $Cyclone targets report.pdf        # slices it offers: txt docx pptx
 $Cyclone convert docx a.pdf b.pdf  # exit code 1 if any file failed
 $Cyclone check a.docx b.docx       # opens each file with an independent reader; exit 1 if damaged
+$Cyclone check ~/Documents/pdfs    # a folder is searched, with a summary line at the end
 ```
+
+`scripts/test-3x.sh` runs the suite three times in a row and lists any check skipped for a missing tool.
 
 Tests that need LibreOffice or `ffmpeg` skip when the tool is missing. The AppKit layer (Wheel, monitor, menu) is checked by hand in Finder.

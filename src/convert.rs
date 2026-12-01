@@ -125,6 +125,8 @@ fn run_pandoc(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     match target {
         Kind::Md => cmd.args(["-t", "gfm"]),
         Kind::Txt => cmd.args(["-t", "plain"]),
+        // A standalone page: the bare fragment has no charset, so Thai (and any non-ASCII text) opens garbled.
+        Kind::Html => cmd.args(["-s", "--metadata"]).arg(format!("pagetitle={}", src.file_stem().unwrap_or_default().to_string_lossy())),
         _ => &mut cmd,
     };
     finish(cmd.output(), "pandoc")
@@ -342,6 +344,9 @@ mod tests {
         if tool_tests_skip(tools.libreoffice && tools.ffmpeg, "LibreOffice or ffmpeg") {
             return;
         }
+        if !tools.pandoc {
+            eprintln!("skipped: pandoc is not installed, so Markdown pairs are not checked in the matrix");
+        }
         let d = temp_dir("matrix");
         let ok = |r: Result<PathBuf, String>| r.expect("sample");
         let txt = d.join("s.txt");
@@ -355,9 +360,9 @@ mod tests {
             .unwrap();
         assert!(made.status.success(), "ffmpeg png sample failed");
         let csv = d.join("s.csv");
-        std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+        std::fs::write(&csv, format!("name,value\n{SENTINEL},2\n")).unwrap();
         let json = d.join("s.json");
-        std::fs::write(&json, "[{\"a\": \"1\"}]").unwrap();
+        std::fs::write(&json, format!("[{{\"a\": \"{SENTINEL}\"}}]")).unwrap();
         let docx = ok(convert(&txt, Kind::Docx, tools));
         let wav = d.join("s.wav");
         let mp4 = d.join("s.mp4");
@@ -369,7 +374,7 @@ mod tests {
             let r = Command::new(&ffmpeg).args(args).arg(out).output().unwrap();
             assert!(r.status.success(), "ffmpeg sample failed");
         }
-        let samples = vec![
+        let mut samples = vec![
             png.clone(),
             ok(convert(&png, Kind::Jpeg, tools)),
             txt.clone(),
@@ -387,6 +392,11 @@ mod tests {
             mp4.clone(),
             ok(convert(&mp4, Kind::Mov, tools)),
         ];
+        if tools.pandoc {
+            let md = d.join("s.md");
+            std::fs::write(&md, format!("# Title\n\n{SENTINEL}\n")).unwrap();
+            samples.push(md);
+        }
         let mut failures = Vec::new();
         let mut count = 0;
         for src in samples {
@@ -409,6 +419,9 @@ mod tests {
                 if let Err(e) = verify::verify(&out, target) {
                     failures.push(format!("{label}: damaged: {e}"));
                     continue;
+                }
+                if let Err(e) = verify::same_as_source(&src, from, &out, target) {
+                    failures.push(format!("{label}: {e}"));
                 }
                 // The words must survive, and exactly once: the LibreOffice PDF import once doubled them.
                 if let (Ok(a), Ok(b)) = (verify::readback(&src, from), verify::readback(&out, target)) {
@@ -474,6 +487,74 @@ mod tests {
     const FLAT_ODP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="p1"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="4cm"><draw:text-box><text:p>hello slide</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>"#;
 
+    const THAI: &str = "สวัสดี ภาษาไทย";
+
+    /// The Thai sentence must come out once on every path that handles Thai. The LibreOffice-made PDF path is
+    /// left out on purpose: PDFKit reads its fallback font wrongly (see the checking spec).
+    #[test]
+    fn thai_survives_the_paths_that_support_it() {
+        let tools = Tools::default(); // only the tools macOS ships: textutil, the Rust parser, PDFKit
+        let d = temp_dir("thai");
+        let check = |label: &str, out: &Path, kind: Kind| {
+            verify::verify(out, kind).unwrap_or_else(|e| panic!("{label}: damaged: {e}"));
+            let text = verify::readback(out, kind).unwrap();
+            assert_eq!(text.matches(THAI).count(), 1, "{label}: Thai text not kept exactly once in {text:?}");
+        };
+        // textutil: TXT, RTF and HTML and DOCX to each other.
+        let txt = d.join("t.txt");
+        std::fs::write(&txt, THAI).unwrap();
+        let rtf = convert(&txt, Kind::Rtf, tools).unwrap();
+        let html = convert(&txt, Kind::Html, tools).unwrap();
+        let docx = convert(&txt, Kind::Docx, tools).unwrap();
+        for (src, kind) in [(&txt, Kind::Txt), (&rtf, Kind::Rtf), (&html, Kind::Html), (&docx, Kind::Docx)] {
+            for target in kind.targets(tools) {
+                let out = convert(src, target, tools).unwrap();
+                check(&format!("{} -> {}", kind.label(), target.label()), &out, target);
+            }
+        }
+        // The Rust parser: CSV and JSON.
+        let csv = d.join("t.csv");
+        std::fs::write(&csv, format!("name\n{THAI}\n")).unwrap();
+        let json = convert(&csv, Kind::Json, tools).unwrap();
+        check("CSV -> JSON", &json, Kind::Json);
+        check("JSON -> CSV", &convert(&json, Kind::Csv, tools).unwrap(), Kind::Csv);
+        // pandoc.
+        if tools_pandoc() {
+            let pandoc = Tools { pandoc: true, ..Tools::default() };
+            let md = d.join("t.md");
+            std::fs::write(&md, format!("# {THAI}\n\n{THAI}\n")).unwrap();
+            // The heading and the body both hold the sentence, so only check that it is present and the file is sound.
+            for target in [Kind::Docx, Kind::Html, Kind::Txt] {
+                let out = convert(&md, target, pandoc).unwrap();
+                verify::verify(&out, target).unwrap();
+                assert!(verify::readback(&out, target).unwrap().contains(THAI), "MD -> {}: Thai lost", target.label());
+            }
+        } else {
+            eprintln!("skipped: pandoc is not installed, so the Thai Markdown paths are not checked");
+        }
+        // A PDF made by the macOS printing system, then read by PDFKit.
+        let cups = Path::new("/usr/sbin/cupsfilter");
+        if cups.exists() {
+            let made = Command::new(cups).arg(&txt).output().unwrap();
+            if made.status.success() && !made.stdout.is_empty() {
+                let pdf = d.join("t.pdf");
+                std::fs::write(&pdf, &made.stdout).unwrap();
+                for target in [Kind::Txt, Kind::Docx] {
+                    let out = convert(&pdf, target, tools).unwrap();
+                    check(&format!("PDF -> {}", target.label()), &out, target);
+                }
+            } else {
+                eprintln!("skipped: cupsfilter could not make a Thai PDF");
+            }
+        } else {
+            eprintln!("skipped: cupsfilter is not available");
+        }
+    }
+
+    fn tools_pandoc() -> bool {
+        Tools::detect().pandoc
+    }
+
     /// Real PPTX and ODP sources: every slice they offer must give a real file, and the PDF must hold the slide text.
     #[test]
     fn pptx_and_odp_sources_convert() {
@@ -508,7 +589,12 @@ mod tests {
                         assert!(bytes.starts_with(b"%PDF"), "{name}: not a PDF");
                         assert!(crate::pdftext::text(&out).unwrap().contains("hello slide"), "{name}: PDF lost the slide text");
                     }
-                    _ => assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label()),
+                    _ => {
+                        assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label());
+                        verify::verify(&out, target).unwrap_or_else(|e| panic!("{name} -> {}: damaged: {e}", target.label()));
+                        let text = verify::readback(&out, target).unwrap();
+                        assert_eq!(text.matches("hello slide").count(), 1, "{name} -> {}: slide text not kept exactly once", target.label());
+                    }
                 }
             }
         }
