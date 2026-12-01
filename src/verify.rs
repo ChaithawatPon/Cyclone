@@ -262,4 +262,24 @@ mod tests {
         assert_eq!(same_as_source(&one, Kind::Wav, &one, Kind::Wav), Ok(()));
         assert!(same_as_source(&one, Kind::Wav, &short, Kind::Wav).unwrap_err().contains("lasts"));
     }
+
+    #[test]
+    fn a_well_formed_workbook_without_the_value_is_caught() {
+        let tools = Tools::detect();
+        if !tools.libreoffice {
+            eprintln!("skipped: LibreOffice is not installed");
+            return;
+        }
+        let d = dir("xlsx");
+        let (full, other) = (d.join("full.csv"), d.join("other.csv"));
+        std::fs::write(&full, "name,value\ncyclone-check-42,2\n").unwrap();
+        std::fs::write(&other, "name,value\nsomething-else,2\n").unwrap();
+        let good = crate::convert::convert(&full, Kind::Xlsx, tools).unwrap();
+        let empty = crate::convert::convert(&other, Kind::Xlsx, tools).unwrap();
+        // Both are well-formed workbooks; only the content tells them apart.
+        assert_eq!(verify(&good, Kind::Xlsx), Ok(()));
+        assert_eq!(verify(&empty, Kind::Xlsx), Ok(()));
+        assert!(readback(&good, Kind::Xlsx).unwrap().contains("cyclone-check-42"));
+        assert!(!readback(&empty, Kind::Xlsx).unwrap().contains("cyclone-check-42"));
+    }
 }
