@@ -16,7 +16,7 @@ It started as a Swift/AppKit app called DragDrop. The Swift code was removed onc
 
 ## Scope of v1
 
-Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF converts to TXT through PDFKit (a scan with no text gives an error). Optional tools, installed by Pon with brew and only detected by Cyclone: LibreOffice (every PDF output from DOCX, XLSX, PPTX, TXT, RTF, HTML; ODT, ODP, CSV from XLSX, PDF to DOCX), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A file's own format is never shown as a slice.
+Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF converts to TXT and DOCX through PDFKit text (DOCX built with `textutil`; flowing paragraphs, no layout or pictures; a scan with no text gives an error). Optional tools, installed by Pon with brew and only detected by Cyclone: LibreOffice (every PDF output from DOCX, XLSX, PPTX, TXT, RTF, HTML; ODT, ODP, CSV from XLSX, PDF to PPTX, one slide per page), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A file's own format is never shown as a slice.
 
 Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notarization, the App Store.
 

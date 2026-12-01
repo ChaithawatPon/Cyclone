@@ -59,7 +59,7 @@ fn backend(from: Kind, target: Kind) -> Backend {
         (Png | Jpeg, _) => Backend::Sips,
         (Csv, Json) | (Json, Csv) => Backend::Data,
         (Pdf, Txt | Docx) => Backend::PdfText,
-        (Csv, Xlsx) | (Xlsx, Csv) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
+        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Pptx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
         (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
         (Md, Pdf) => Backend::MarkdownToPdf,
         (Md, _) | (_, Md) => Backend::Pandoc,
@@ -157,6 +157,14 @@ fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     let mut cmd = Command::new(soffice);
     // Own profile folder so a LibreOffice window Pon already has open does not block the run.
     cmd.arg("-env:UserInstallation=file:///tmp/cyclone-lo-profile").arg("--headless");
+    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
+    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        cmd.arg("--infilter=impress_pdf_import");
+    }
+    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
+    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        cmd.arg("--infilter=impress_pdf_import");
+    }
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
     let ran = finish(cmd.output(), "LibreOffice");
     let made = dir.join(src.file_stem().unwrap_or_default()).with_extension(target.extension());
@@ -421,6 +429,9 @@ mod tests {
         let xml = String::from_utf8_lossy(&xml.stdout);
         assert!(xml.contains("hello report") && xml.contains("line two"), "words missing: {xml}");
         assert!(!xml.contains("txbxContent"), "text boxes in the DOCX");
+        let pptx = convert(&pdf, Kind::Pptx, tools).unwrap();
+        let slide = Command::new("/usr/bin/unzip").args(["-p"]).arg(&pptx).arg("ppt/slides/slide1.xml").output().unwrap();
+        assert!(String::from_utf8_lossy(&slide.stdout).contains("hello report"), "slide 1 lost the text");
         assert!(pdf.exists() && docx.exists());
     }
 

@@ -189,6 +189,7 @@ impl Kind {
             Kind::Docx => &[(office, Kind::Odt), (pandoc, Kind::Md)],
             Kind::Xlsx => &[(office, Kind::Csv)],
             Kind::Pptx => &[(office, Kind::Odp)],
+            Kind::Pdf => &[(office, Kind::Pptx)],
             Kind::Html => &[(pandoc, Kind::Md)],
             Kind::Csv => &[(office, Kind::Xlsx)],
             _ => &[],
@@ -299,6 +300,7 @@ mod tests {
     #[test]
     fn slices_appear_when_their_tool_is_found() {
         assert_eq!(Kind::Pdf.targets(Tools::default()), vec![Kind::Txt, Kind::Docx]);
+        assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Txt, Kind::Docx, Kind::Pptx]);
         assert_eq!(Kind::Xlsx.targets(EVERYTHING), vec![Kind::Pdf, Kind::Csv]);
         assert_eq!(Kind::Wav.targets(Tools { ffmpeg: true, ..Tools::default() }), vec![Kind::Mp3, Kind::M4a]);
         assert!(!Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
