@@ -52,7 +52,8 @@ pub fn slice_at(center: (f64, f64), point: (f64, f64), slices: usize) -> Option<
 fn pop(elapsed: f64) -> (f64, f64) {
     let t = (elapsed / POP_SECS).clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - t) * (1.0 - t);
-    (0.8 + 0.2 * ease, ease)
+    // Never fully transparent: if the fade timer cannot run, the wheel is still visible.
+    (0.8 + 0.2 * ease, 0.3 + 0.7 * ease)
 }
 
 /// (radius, alpha) of the pulse ring, or `None` once it is over.
@@ -171,8 +172,8 @@ impl WheelView {
         let title = iv.title.borrow();
         match hovered {
             Some(i) => {
-                draw_text(&format!("{} to", short(&title, 14)), NSPoint::new(c.x, c.y + 14.0), 11.0);
-                draw_text(targets[i].label(), NSPoint::new(c.x, c.y - 6.0), 22.0);
+                draw_text(&format!("{} to", short(&title, 10)), NSPoint::new(c.x, c.y + 13.0), 11.0);
+                draw_text(targets[i].label(), NSPoint::new(c.x, c.y - 6.0), 18.0);
             }
             None => draw_text(&short(&title, 12), c, 13.0),
         }
@@ -299,7 +300,7 @@ mod tests {
 
     #[test]
     fn pop_in_grows_from_80_percent_and_fades_in() {
-        assert_eq!(pop(0.0), (0.8, 0.0));
+        assert_eq!(pop(0.0), (0.8, 0.3));
         assert_eq!(pop(POP_SECS), (1.0, 1.0));
         assert_eq!(pop(5.0), (1.0, 1.0));
         let (scale, alpha) = pop(POP_SECS / 2.0);
