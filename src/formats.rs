@@ -104,6 +104,32 @@ impl Kind {
         }
     }
 
+    /// Fixed slice colour, as a hue in degrees. A table, not a hash of the label, so no two kinds
+    /// share a colour and reordering the enum never changes one.
+    pub fn hue(self) -> u32 {
+        match self {
+            Kind::Pdf => 0,
+            Kind::Pptx => 19,
+            Kind::Odp => 38,
+            Kind::Html => 57,
+            Kind::Json => 76,
+            Kind::Csv => 95,
+            Kind::Xlsx => 114,
+            Kind::M4a => 133,
+            Kind::Mp3 => 152,
+            Kind::Png => 171,
+            Kind::Jpeg => 190,
+            Kind::Docx => 209,
+            Kind::Odt => 228,
+            Kind::Rtf => 247,
+            Kind::Txt => 266,
+            Kind::Md => 285,
+            Kind::Mp4 => 304,
+            Kind::Mov => 323,
+            Kind::Wav => 342,
+        }
+    }
+
     /// Video containers: converting one to audio drops the picture.
     pub fn is_video(self) -> bool {
         matches!(self, Kind::Mp4 | Kind::Mov)
@@ -202,6 +228,18 @@ mod tests {
     fn detects_kind_case_insensitively() {
         assert_eq!(Kind::from_path(Path::new("a/B.JPG")), Some(Kind::Jpeg));
         assert_eq!(Kind::from_path(Path::new("x.tiff")), None);
+    }
+
+    #[test]
+    fn every_kind_has_its_own_colour() {
+        let hues: Vec<u32> = ALL.iter().map(|k| k.hue()).collect();
+        for (i, a) in hues.iter().enumerate() {
+            assert!(*a < 360);
+            for b in &hues[i + 1..] {
+                let d = a.abs_diff(*b);
+                assert!(d.min(360 - d) >= 15, "hues {a} and {b} too close");
+            }
+        }
     }
 
     #[test]
