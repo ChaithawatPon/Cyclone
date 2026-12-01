@@ -55,8 +55,8 @@ DragDrop/
 
 - Ad-hoc signed only — not notarized, not App Store distributed.
 - Requires LibreOffice installed separately; it isn't bundled into the app.
-- PPTX/ODP conversion paths exercised in code review but not yet tested against real slide decks.
-- No automated test suite yet.
+- PPTX and ODP sources are tested on real files built with LibreOffice (`cargo test`).
+- Tests: `cargo test` (the AppKit layer is checked by hand).
 
 ## License
 
