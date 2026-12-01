@@ -3,12 +3,14 @@
 mod convert;
 mod formats;
 mod monitor;
+mod tools;
 mod wheel;
 
 use std::rc::Rc;
 
-use formats::{Kind, Tools};
+use formats::Kind;
 use monitor::DragEvent;
+use tools::Tools;
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar};
 use objc2_foundation::ns_string;
@@ -36,6 +38,18 @@ fn main() {
         button.setTitle(ns_string!("🌀"));
     }
     let menu = NSMenu::new(mtm);
+    let tools = Tools::detect();
+    // Disabled lines (no action) telling Pon which optional tools to install.
+    for (name, brew) in tools.missing() {
+        let title = objc2_foundation::NSString::from_str(&format!("Missing {name}: {brew}"));
+        let line = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc::<NSMenuItem>(), &title, None, ns_string!(""))
+        };
+        menu.addItem(&line);
+    }
+    if !tools.missing().is_empty() {
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+    }
     let quit = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc::<NSMenuItem>(),
@@ -53,7 +67,7 @@ fn main() {
         move |event| match event {
             DragEvent::Start { point, files } => {
                 // A PDF has no slices; then nothing is shown and Drop picks nothing.
-                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(Tools::default()));
+                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(tools));
                 if let Some(targets) = targets.filter(|t| !t.is_empty()) {
                     wheel.show(point, &targets);
                 }
@@ -70,10 +84,10 @@ fn main() {
                     // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.
                     std::thread::spawn(move || {
                         for file in files {
-                            if !Kind::from_path(&file).is_some_and(|k| k.targets(Tools::default()).contains(&target)) {
+                            if !Kind::from_path(&file).is_some_and(|k| k.targets(tools).contains(&target)) {
                                 continue;
                             }
-                            match convert::convert(&file, target) {
+                            match convert::convert(&file, target, tools) {
                                 Ok(out) => eprintln!("converted: {}", out.display()),
                                 Err(e) => eprintln!("convert failed for {}: {e}", file.display()),
                             }

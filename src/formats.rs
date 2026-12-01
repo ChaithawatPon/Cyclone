@@ -1,5 +1,6 @@
 //! File kinds Cyclone understands and which targets each one offers on the wheel.
 
+use crate::tools::Tools;
 use std::path::Path;
 
 /// Most slices the wheel shows. More would be too small to hit.
@@ -14,10 +15,6 @@ pub enum Kind {
     Pptx,
     Pdf,
 }
-
-/// Optional tools found on this Mac. Empty for now; the tool detector adds fields.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Tools {}
 
 impl Kind {
     pub fn from_path(path: &Path) -> Option<Kind> {
