@@ -50,9 +50,10 @@ pub fn run(args: &[String], tools: Tools) -> i32 {
             }
             code
         }
-        _ => {
+        other => {
             eprintln!("usage:\n  cyclone targets <file>...\n  cyclone convert <ext> <file>...");
-            2
+            // `help` asked for the usage, so it is not an error.
+            if other == Some("help") { 0 } else { 2 }
         }
     }
 }
@@ -93,5 +94,6 @@ mod tests {
         assert_eq!(run(&args(&["convert", "png", &a]), Tools::default()), 1);
         assert_eq!(run(&args(&["convert", "nope", &a]), Tools::default()), 2);
         assert_eq!(run(&args(&["convert"]), Tools::default()), 2);
+        assert_eq!(run(&args(&["help"]), Tools::default()), 0);
     }
 }
