@@ -13,7 +13,7 @@ fn main() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let w = wheel::Wheel::new(mtm);
-    w.show((600.0, 500.0), formats::Kind::Png.targets());
+    w.show((600.0, 500.0), &formats::Kind::Png.targets(formats::Tools::default()));
     println!("hover: {:?}", w.hover((700.0, 500.0))); // right of centre
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(4.0));
     w.hide();

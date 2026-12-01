@@ -1,17 +1,17 @@
 //! Turns a source file into a new file of another kind, next to the source. Never overwrites.
 
-use crate::formats::Kind;
+use crate::formats::{Kind, Tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Convert `src` to `target`. Returns the path of the new file.
 pub fn convert(src: &Path, target: Kind) -> Result<PathBuf, String> {
     let from = Kind::from_path(src).ok_or("unsupported file type")?;
-    if !from.targets().contains(&target) {
+    if !from.targets(Tools::default()).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
     let out = free_path(src, target);
-    match target.sips_name() {
+    match target.sips_name().filter(|_| from.is_image()) {
         Some(name) => run_sips(src, name, &out)?,
         None => run_office(src, &out)?,
     }
@@ -56,6 +56,13 @@ fn run_office(src: &Path, out: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// 1x1 PNG
+    const TINY_PNG: [u8; 67] = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+            0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
+            0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        ];
+
     fn temp_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cyclone-test-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -74,16 +81,20 @@ mod tests {
     fn png_to_jpeg_via_sips_keeps_source() {
         let d = temp_dir("sips");
         let src = d.join("a.png");
-        // 1x1 PNG
-        let png: [u8; 67] = [
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
-            0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
-            0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
-        ];
-        std::fs::write(&src, png).unwrap();
+        std::fs::write(&src, TINY_PNG).unwrap();
         let out = convert(&src, Kind::Jpeg).unwrap();
         assert_eq!(out, d.join("a.jpg"));
         assert!(out.exists() && src.exists());
+    }
+
+    #[test]
+    fn png_to_pdf_via_sips() {
+        let d = temp_dir("pdf");
+        let src = d.join("a.png");
+        std::fs::write(&src, TINY_PNG).unwrap();
+        let out = convert(&src, Kind::Pdf).unwrap();
+        assert_eq!(out, d.join("a.pdf"));
+        assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
     }
 
     #[test]

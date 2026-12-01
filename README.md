@@ -4,7 +4,7 @@ A native macOS menu-bar utility built with **Swift** and **AppKit**: hold **Shif
 
 Two conversion families:
 
-- **Images** — PNG, JPEG, HEIC, TIFF, GIF, BMP, via the macOS built-in `/usr/bin/sips`.
+- **Images** — PNG and JPEG (to each other and to PDF), via the macOS built-in `/usr/bin/sips`.
 - **Office documents** — DOCX, XLSX, PPTX, PDF, ODT, ODS, ODP, via [LibreOffice](https://www.libreoffice.org/) headless (`soffice --headless --convert-to`). The wheel offers only the targets that make sense for the dragged file's type (e.g. a `.docx` offers DOCX/ODT/PDF; a `.pdf` offers DOCX as a best-effort fallback).
 
 The converted file is saved next to the original, never overwriting it.
