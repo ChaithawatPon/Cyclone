@@ -13,7 +13,7 @@ Finder drag + Shift
         |
     wheel.rs    shows slices, reports which slice is under the cursor
         |  (drop)
-   convert.rs   sips or office2pdf, writes the new file next to the source
+   convert.rs   sips, textutil, LibreOffice and others, writes the new file next to the source
 ```
 
 ## Files
@@ -22,7 +22,7 @@ Finder drag + Shift
 - `src/formats.rs`: `Kind` enum (images, documents, text, data, audio, video). Maps file extension to `Kind`, `Kind` to extension, label and `sips` name, and `Kind::hue()` to its fixed slice colour (a table, no two alike), and `Kind::targets(tools)` to the slices the Wheel offers (at most `MAX_SLICES`, 8).  Pure, no AppKit.
 - `src/tools.rs`: `Tools::find(name)` gives the full path a backend runs. `Tools` says which optional tools (LibreOffice, ffmpeg, pandoc) are installed. `Tools::detect()` looks in the brew and app folders once at launch; `missing()` gives the names and brew commands the menu shows. It never installs anything.
 - `src/data.rs`: CSV to JSON and JSON to CSV in plain Rust, no parser crate. CSV values become JSON strings. JSON must be an array of flat objects.
-- `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then picks a backend from the pair: `/usr/bin/sips` (images), `/usr/bin/textutil` (TXT, RTF, HTML, DOCX), `office2pdf` (DOCX, XLSX, PPTX to PDF), `pdftext.rs` (PDF to TXT), `data.rs` (CSV, JSON), and the optional tools: LibreOffice (ODT, ODP, XLSX to CSV, CSV to XLSX, PDF to DOCX, DOCX to ODT, PPTX to ODP), `pandoc` (Markdown), `ffmpeg` (audio and video). Text and Markdown to PDF go through a temporary DOCX and `office2pdf`. A backend that needs an optional tool is reachable only when `targets(tools)` offered the pair. Pure of AppKit, runs on any thread.
+- `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then picks a backend from the pair: `/usr/bin/sips` (images), `/usr/bin/textutil` (TXT, RTF, HTML, DOCX), `pdftext.rs` (PDF to TXT), `data.rs` (CSV, JSON), and the optional tools: LibreOffice (every document to PDF, ODT, ODP, XLSX to CSV, CSV to XLSX, PDF to DOCX, DOCX to ODT, PPTX to ODP), `pandoc` (Markdown), `ffmpeg` (audio and video). Markdown to PDF goes through a temporary DOCX (pandoc) and LibreOffice. A backend that needs an optional tool is reachable only when `targets(tools)` offered the pair. Pure of AppKit, runs on any thread.
 - `src/access.rs`: `is_trusted()` (AXIsProcessTrusted), `open_settings()`, `status_line(trusted)` for the menu, and `change(was, now) -> Change` (`Granted`, `Revoked`, `None`), pure and unit tested.
 - `src/pdftext.rs`: `text(path)` reads a PDF's text through PDFKit (a system framework) with plain `objc2` messages, so no PDF crate. A PDF with no text (a scan) is an error.
 - `src/notify.rs`: `show(title, body)` posts a notification through `/usr/bin/osascript` (no crate). `failure_text(file, target, error)` builds the one-line body, cut at 200 characters. Used for conversion errors.
@@ -50,12 +50,11 @@ AppKit objects (`Wheel`, `Monitor`, the status item) live on the main thread onl
 
 - `/usr/bin/sips`: built into macOS, used for all image conversion.
 - PDFKit: built into macOS, used for PDF to TXT.
-- `office2pdf` crate: pure Rust, brings in Typst. About 61 MB of the release binary.
 - Accessibility permission: needed to see Shift during a drag. If missing, the app opens System Settings.
 
 ## Dependencies
 
-`objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `office2pdf`. No others. Adding one needs Pon's approval.
+`objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`. No others. Adding one needs Pon's approval.
 
 ## Known gaps
 

@@ -15,7 +15,6 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     let out = free_path(src, target);
     match backend(from, target) {
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
-        Backend::Office => run_office(src, &out)?,
         Backend::Textutil => run_textutil(src, target, &out)?,
         Backend::Pandoc => run_pandoc(src, target, &out)?,
         Backend::LibreOffice => run_libreoffice(src, from, target, &out)?,
@@ -24,7 +23,6 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
             let text = crate::pdftext::text(src)?;
             std::fs::write(&out, text).map_err(|e| format!("cannot write file: {e}"))?;
         }
-        Backend::TextToPdf => via_docx(&out, |tmp| run_textutil(src, Kind::Docx, tmp))?,
         Backend::MarkdownToPdf => via_docx(&out, |tmp| run_pandoc(src, Kind::Docx, tmp))?,
         Backend::Data => {
             let text = std::fs::read_to_string(src).map_err(|e| format!("cannot read file: {e}"))?;
@@ -37,12 +35,10 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
 
 enum Backend {
     Sips,
-    Office,
     Textutil,
     Pandoc,
     LibreOffice,
     Ffmpeg,
-    TextToPdf,
     MarkdownToPdf,
     Data,
     PdfText,
@@ -59,19 +55,18 @@ fn backend(from: Kind, target: Kind) -> Backend {
         (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
         (Md, Pdf) => Backend::MarkdownToPdf,
         (Md, _) | (_, Md) => Backend::Pandoc,
-        (Txt | Rtf | Html, Pdf) => Backend::TextToPdf,
-        (_, Pdf) => Backend::Office,
+        (_, Pdf) => Backend::LibreOffice,
         _ => Backend::Textutil,
     }
 }
 
-/// Make a temporary DOCX with `make`, print it to `out` with office2pdf, always remove the temp file.
+/// Make a temporary DOCX with `make`, print it to `out` with LibreOffice, always remove the temp file.
 fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     // A counter in the name: two conversions at once must not share one temp file.
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!("cyclone-{}-{n}.docx", std::process::id()));
-    let result = make(&tmp).and_then(|_| run_office(&tmp, out));
+    let result = make(&tmp).and_then(|_| run_libreoffice(&tmp, Kind::Docx, Kind::Pdf, out));
     let _ = std::fs::remove_file(&tmp);
     result
 }
@@ -171,11 +166,6 @@ fn finish(result: std::io::Result<std::process::Output>, name: &str) -> Result<(
     }
 }
 
-fn run_office(src: &Path, out: &Path) -> Result<(), String> {
-    let result = office2pdf::convert(src).map_err(|e| format!("office2pdf failed: {e}"))?;
-    std::fs::write(out, result.pdf).map_err(|e| format!("cannot write PDF: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,14 +224,18 @@ mod tests {
     }
 
     #[test]
-    fn txt_to_pdf_via_docx_and_back_to_txt() {
+    fn txt_to_pdf_with_libreoffice_and_docx_back_to_txt() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
         let d = temp_dir("txtpdf");
         let src = d.join("a.txt");
         std::fs::write(&src, "hello pdf").unwrap();
-        let pdf = convert(&src, Kind::Pdf, Tools::default()).unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
         assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
-        let docx = convert(&src, Kind::Docx, Tools::default()).unwrap();
-        let txt = convert(&docx, Kind::Txt, Tools::default()).unwrap();
+        let docx = convert(&src, Kind::Docx, tools).unwrap();
+        let txt = convert(&docx, Kind::Txt, tools).unwrap();
         assert!(std::fs::read_to_string(txt).unwrap().contains("hello pdf"));
     }
 
@@ -259,13 +253,13 @@ mod tests {
     fn every_offered_pair_has_a_backend_that_matches_its_tool() {
         use Kind::*;
         assert!(matches!(backend(Png, Pdf), Backend::Sips));
-        assert!(matches!(backend(Docx, Pdf), Backend::Office));
+        assert!(matches!(backend(Docx, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Odt, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Pdf, Docx), Backend::LibreOffice));
         assert!(matches!(backend(Xlsx, Csv), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Xlsx), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Json), Backend::Data));
-        assert!(matches!(backend(Txt, Pdf), Backend::TextToPdf));
+        assert!(matches!(backend(Txt, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Md, Pdf), Backend::MarkdownToPdf));
         assert!(matches!(backend(Md, Html), Backend::Pandoc));
         assert!(matches!(backend(Docx, Md), Backend::Pandoc));
@@ -403,12 +397,17 @@ mod tests {
     }
 
     #[test]
-    fn pdf_to_txt_keeps_the_words_without_any_optional_tool() {
+    fn pdf_to_txt_keeps_the_words() {
+        // PDF to TXT itself needs no tool; LibreOffice only makes the sample PDF.
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
         let d = temp_dir("pdftxt");
         let src = d.join("a.txt");
         std::fs::write(&src, "hello pdfkit world").unwrap();
-        let pdf = convert(&src, Kind::Pdf, Tools::default()).unwrap();
-        let txt = convert(&pdf, Kind::Txt, Tools::default()).unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
+        let txt = convert(&pdf, Kind::Txt, tools).unwrap();
         let got = std::fs::read_to_string(txt).unwrap();
         assert!(got.contains("hello pdfkit world"), "got {got:?}");
     }

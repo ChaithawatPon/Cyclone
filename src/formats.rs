@@ -161,20 +161,22 @@ impl Kind {
     /// appears only when that tool was found.
     pub fn targets(self, tools: Tools) -> Vec<Kind> {
         let (office, pandoc, ffmpeg) = (tools.libreoffice, tools.pandoc, tools.ffmpeg);
+        // Document-to-PDF is done by LibreOffice, so the PDF slice needs it. Images use sips and always have it.
+        let pdf: &[Kind] = if office { &[Kind::Pdf] } else { &[] };
         let mut all = match self {
             Kind::Png => vec![Kind::Jpeg, Kind::Pdf],
             Kind::Jpeg => vec![Kind::Png, Kind::Pdf],
-            Kind::Docx => vec![Kind::Pdf, Kind::Rtf, Kind::Txt, Kind::Html],
-            Kind::Xlsx | Kind::Pptx => vec![Kind::Pdf],
+            Kind::Docx => [pdf, &[Kind::Rtf, Kind::Txt, Kind::Html]].concat(),
+            Kind::Xlsx | Kind::Pptx => pdf.to_vec(),
             Kind::Pdf => vec![Kind::Txt],
-            Kind::Txt => vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf],
-            Kind::Rtf => vec![Kind::Txt, Kind::Html, Kind::Docx, Kind::Pdf],
-            Kind::Html => vec![Kind::Txt, Kind::Rtf, Kind::Docx, Kind::Pdf],
+            Kind::Txt => [&[Kind::Rtf, Kind::Html, Kind::Docx][..], pdf].concat(),
+            Kind::Rtf => [&[Kind::Txt, Kind::Html, Kind::Docx][..], pdf].concat(),
+            Kind::Html => [&[Kind::Txt, Kind::Rtf, Kind::Docx][..], pdf].concat(),
             Kind::Csv => vec![Kind::Json],
             Kind::Json => vec![Kind::Csv],
             Kind::Odt if office => vec![Kind::Pdf, Kind::Docx],
             Kind::Odp if office => vec![Kind::Pdf, Kind::Pptx],
-            Kind::Md if pandoc => vec![Kind::Docx, Kind::Html, Kind::Txt, Kind::Pdf],
+            Kind::Md if pandoc => [&[Kind::Docx, Kind::Html, Kind::Txt][..], pdf].concat(),
             Kind::Mp3 if ffmpeg => vec![Kind::M4a, Kind::Wav],
             Kind::M4a if ffmpeg => vec![Kind::Mp3, Kind::Wav],
             Kind::Wav if ffmpeg => vec![Kind::Mp3, Kind::M4a],
@@ -268,14 +270,20 @@ mod tests {
 
     #[test]
     fn text_kinds_offer_each_other_and_pdf() {
-        assert_eq!(Kind::Txt.targets(Tools::default()), vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf]);
+        assert_eq!(Kind::Txt.targets(Tools::default()), vec![Kind::Rtf, Kind::Html, Kind::Docx]);
+        let office = Tools { libreoffice: true, ..Tools::default() };
+        assert_eq!(Kind::Txt.targets(office), vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf]);
         assert_eq!(Kind::Csv.targets(Tools::default()), vec![Kind::Json]);
         assert_eq!(Kind::Json.targets(Tools::default()), vec![Kind::Csv]);
     }
 
     #[test]
-    fn documents_only_offer_pdf_without_optional_tools() {
-        assert_eq!(Kind::Pptx.targets(Tools::default()), vec![Kind::Pdf]);
+    fn documents_need_libreoffice_for_pdf() {
+        let office = Tools { libreoffice: true, ..Tools::default() };
+        assert!(Kind::Pptx.targets(Tools::default()).is_empty());
+        assert_eq!(Kind::Pptx.targets(office), vec![Kind::Pdf, Kind::Odp]);
+        assert_eq!(Kind::Docx.targets(Tools::default()), vec![Kind::Rtf, Kind::Txt, Kind::Html]);
+        assert_eq!(Kind::Docx.targets(office)[0], Kind::Pdf);
         assert_eq!(Kind::Pdf.targets(Tools::default()), vec![Kind::Txt]);
     }
 
@@ -294,7 +302,8 @@ mod tests {
         assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Txt, Kind::Docx]);
         assert_eq!(Kind::Xlsx.targets(EVERYTHING), vec![Kind::Pdf, Kind::Csv]);
         assert_eq!(Kind::Wav.targets(Tools { ffmpeg: true, ..Tools::default() }), vec![Kind::Mp3, Kind::M4a]);
-        assert!(Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
+        assert!(!Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
+        assert!(Kind::Md.targets(EVERYTHING).contains(&Kind::Pdf));
         assert!(Kind::Mp4.targets(Tools { ffmpeg: true, ..Tools::default() }).contains(&Kind::Mp3));
     }
 }
