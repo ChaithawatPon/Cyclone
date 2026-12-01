@@ -112,7 +112,14 @@ fn main() {
                                 continue;
                             }
                             match convert::convert(&file, target, tools) {
-                                Ok(out) => eprintln!("converted: {}", out.display()),
+                                Ok(out) => {
+                                    eprintln!("converted: {}", out.display());
+                                    // Open the new file with an independent reader. A bad one is kept and flagged.
+                                    if let Err(problem) = verify::verify(&out, target) {
+                                        eprintln!("check failed for {}: {problem}", out.display());
+                                        notify::show("Cyclone: check the new file", &notify::damaged_text(&file, target, &problem));
+                                    }
+                                }
                                 Err(e) => {
                                     eprintln!("convert failed for {}: {e}", file.display());
                                     notify::show("Cyclone: conversion failed", &notify::failure_text(&file, target, &e));

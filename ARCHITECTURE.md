@@ -41,7 +41,7 @@ Finder drag + Shift
 - `Start`: show the Wheel with the slices common to all dragged files (`common_targets`).
 - `Move`: update the hover highlight.
 - `Cancel`: hide the Wheel.
-- `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Each failure goes to stderr and to a notification.
+- `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Each failure goes to stderr and to a notification. After each success `verify` checks the new file; if that fails the file is kept and a "may be damaged" notification is shown.
 
 ## Threads
 
