@@ -1,6 +1,6 @@
 # Cyclone: architecture
 
-One Rust crate, one binary, seven source files. See `CONTEXT.md` for goals and decisions.
+One Rust crate, one binary, eight source files. See `CONTEXT.md` for goals and decisions.
 
 ## Flow
 
@@ -23,6 +23,7 @@ Finder drag + Shift
 - `src/tools.rs`: `Tools::find(name)` gives the full path a backend runs. `Tools` says which optional tools (LibreOffice, ffmpeg, pandoc) are installed. `Tools::detect()` looks in the brew and app folders once at launch; `missing()` gives the names and brew commands the menu shows. It never installs anything.
 - `src/data.rs`: CSV to JSON and JSON to CSV in plain Rust, no parser crate. CSV values become JSON strings. JSON must be an array of flat objects.
 - `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then picks a backend from the pair: `/usr/bin/sips` (images), `/usr/bin/textutil` (TXT, RTF, HTML, DOCX), `office2pdf` (DOCX, XLSX, PPTX to PDF), `data.rs` (CSV, JSON), and the optional tools: LibreOffice (ODT, ODP, XLSX to CSV, CSV to XLSX, PDF to DOCX, DOCX to ODT, PPTX to ODP), `pandoc` (Markdown), `ffmpeg` (audio and video). Text and Markdown to PDF go through a temporary DOCX and `office2pdf`. A backend that needs an optional tool is reachable only when `targets(tools)` offered the pair. Pure of AppKit, runs on any thread.
+- `src/notify.rs`: `show(title, body)` posts a notification through `/usr/bin/osascript` (no crate). `failure_text(file, target, error)` builds the one-line body, cut at 200 characters. Used for conversion errors.
 - `src/monitor.rs`: `Machine` is a plain state machine (`feed(Input) -> Option<DragEvent>`) with unit tests. A thin layer registers a global and a local NSEvent monitor, turns events into `Input`, reads file URLs from the drag pasteboard (only if its change count moved since mouse-down, so a stale earlier drag is ignored), and calls the handler. Dropping `Monitor` removes the monitors.
 - `src/wheel.rs`: `Wheel` is a borderless, non-activating `NSPanel` with a custom `NSView`. `show(center, targets)`, `hover(point) -> Option<Kind>`, `hide()`. `slice_at` is pure geometry with unit tests. Slice 0 is at 12 o'clock and slices run clockwise. The panel ignores the mouse; the caller passes the cursor point in.
 - `examples/wheel.rs`: manual check that shows the Wheel for four seconds.
@@ -37,7 +38,7 @@ Finder drag + Shift
 - `Start`: show the Wheel with the targets of the first file.
 - `Move`: update the hover highlight.
 - `Cancel`: hide the Wheel.
-- `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Results go to stderr.
+- `Drop`: read the slice under the cursor, hide the Wheel, convert each file on its own thread. Each failure goes to stderr and to a notification.
 
 ## Threads
 
@@ -55,7 +56,6 @@ AppKit objects (`Wheel`, `Monitor`, the status item) live on the main thread onl
 
 ## Known gaps
 
-- Errors only print to stderr. There is no on-screen notification yet.
 - The monitor does not restart when Accessibility is granted after launch; relaunch the app. The Swift app restarted it on a trust change.
 - Menu has only Quit (the Swift app also showed Accessibility status).
 - Wheel above full-screen apps and multi-screen are untested.
