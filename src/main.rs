@@ -1,6 +1,7 @@
 //! Cyclone: hold Shift while dragging a file in Finder, drop it on a wheel slice to convert it.
 
 mod convert;
+mod data;
 mod formats;
 mod monitor;
 mod tools;

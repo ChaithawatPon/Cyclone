@@ -16,7 +16,7 @@ It started as a Swift/AppKit app called DragDrop. The old code is kept in `legac
 
 ## Scope of v1
 
-Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Documents (DOCX, XLSX, PPTX) convert to PDF through the `office2pdf` crate. A PDF has no slices. A file's own format is never shown as a slice.
+Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Documents (DOCX, XLSX, PPTX) convert to PDF through the `office2pdf` crate. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`, and to PDF through a temporary DOCX. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF has no slices. A file's own format is never shown as a slice.
 
 Out of scope: TIFF, BMP, ODT, ODS, ODP, PDF to DOCX, shrinking or compressing files, Intel Macs, notarization, the App Store.
 
