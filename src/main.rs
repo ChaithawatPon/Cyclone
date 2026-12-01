@@ -1,5 +1,6 @@
 //! Cyclone: hold Shift while dragging a file in Finder, drop it on a wheel slice to convert it.
 
+mod access;
 mod convert;
 mod data;
 mod formats;
@@ -8,6 +9,8 @@ mod notify;
 mod tools;
 mod wheel;
 
+use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use formats::Kind;
@@ -15,23 +18,21 @@ use monitor::DragEvent;
 use tools::Tools;
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar};
-use objc2_foundation::ns_string;
+use block2::RcBlock;
+use objc2_foundation::{NSTimer, ns_string};
 
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn AXIsProcessTrusted() -> bool;
-}
+/// How often to look for a change of the Accessibility permission, in seconds.
+const TRUST_POLL_SECS: f64 = 2.0;
 
 fn main() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    if !unsafe { AXIsProcessTrusted() } {
+    let trusted = access::is_trusted();
+    if !trusted {
         eprintln!("Cyclone needs Accessibility permission to see Shift during a drag. Opening Settings.");
-        let _ = std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .status();
+        access::open_settings();
     }
 
     // Menu-bar icon with a Quit item. The item must be kept alive for the whole run.
@@ -41,6 +42,16 @@ fn main() {
     }
     let menu = NSMenu::new(mtm);
     let tools = Tools::detect();
+    let status = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc::<NSMenuItem>(),
+            &objc2_foundation::NSString::from_str(access::status_line(trusted)),
+            None,
+            ns_string!(""),
+        )
+    };
+    menu.addItem(&status);
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
     // Disabled lines (no action) telling Pon which optional tools to install.
     for (name, brew) in tools.missing() {
         let title = objc2_foundation::NSString::from_str(&format!("Missing {name}: {brew}"));
@@ -64,7 +75,9 @@ fn main() {
     item.setMenu(Some(&menu));
 
     let wheel = Rc::new(wheel::Wheel::new(mtm));
-    let _monitor = monitor::start({
+    let make_monitor = {
+        let wheel = wheel.clone();
+        move || monitor::start({
         let wheel = wheel.clone();
         move |event| match event {
             DragEvent::Start { point, files } => {
@@ -101,7 +114,23 @@ fn main() {
                 }
             }
         }
+        })
+    };
+
+    let monitor = Rc::new(RefCell::new(Some(make_monitor())));
+    // The monitor sees nothing until Accessibility is granted, so a grant after launch needs a new one.
+    let was_trusted = Cell::new(trusted);
+    let timer_monitor = monitor.clone();
+    let tick = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+        let now = access::is_trusted();
+        match access::change(was_trusted.replace(now), now) {
+            access::Change::None => return,
+            access::Change::Granted => *timer_monitor.borrow_mut() = Some(make_monitor()),
+            access::Change::Revoked => {}
+        }
+        status.setTitle(&objc2_foundation::NSString::from_str(access::status_line(now)));
     });
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(TRUST_POLL_SECS, true, &tick) };
 
     app.run();
 }
