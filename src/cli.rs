@@ -1,6 +1,7 @@
 //! Command line mode of the same binary, for testing conversions without Finder:
 //!   cyclone targets <file>...          which slices each file offers
 //!   cyclone convert <ext> <file>...    convert every file to <ext> (png, pdf, docx, ...)
+//!   cyclone check <file>...            open each file with an independent reader; exit 1 if any is damaged
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use crate::tools::Tools;
 
 /// True when the first argument is a CLI command, so the app starts the menu-bar UI otherwise.
 pub fn is_command(args: &[String]) -> bool {
-    matches!(args.first().map(String::as_str), Some("convert" | "targets" | "help"))
+    matches!(args.first().map(String::as_str), Some("convert" | "targets" | "check" | "help"))
 }
 
 /// Kind for an extension such as `pdf` or `docx`.
@@ -50,8 +51,22 @@ pub fn run(args: &[String], tools: Tools) -> i32 {
             }
             code
         }
+        Some("check") if args.len() > 1 => {
+            let mut code = 0;
+            for file in &args[1..] {
+                let path = Path::new(file);
+                match Kind::from_path(path).ok_or("unsupported file type".to_string()).and_then(|k| crate::verify::verify(path, k)) {
+                    Ok(()) => println!("ok    {file}"),
+                    Err(e) => {
+                        println!("BAD   {file}: {e}");
+                        code = 1;
+                    }
+                }
+            }
+            code
+        }
         other => {
-            eprintln!("usage:\n  cyclone targets <file>...\n  cyclone convert <ext> <file>...");
+            eprintln!("usage:\n  cyclone targets <file>...\n  cyclone convert <ext> <file>...\n  cyclone check <file>...");
             // `help` asked for the usage, so it is not an error.
             if other == Some("help") { 0 } else { 2 }
         }

@@ -180,11 +180,15 @@ fn finish(result: std::io::Result<std::process::Output>, name: &str) -> Result<(
 }
 
 #[cfg(test)]
+pub(crate) const TINY_PNG_FOR_TESTS: [u8; 67] = tests::TINY_PNG;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verify;
 
     /// 1x1 PNG
-    const TINY_PNG: [u8; 67] = [
+    pub(super) const TINY_PNG: [u8; 67] = [
             0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
             0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
             0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
@@ -327,6 +331,11 @@ mod tests {
         assert!(out.exists() && src.exists());
     }
 
+    /// ASCII on purpose: Thai through a LibreOffice-made PDF is a known PDFKit limit.
+    const SENTINEL: &str = "cyclone-check-42";
+
+    /// Every pair the Wheel can offer, run on real files. Each output must open in an independent reader
+    /// (`verify`), keep the sample sentence exactly once, and leave the source file unchanged.
     #[test]
     fn every_offered_pair_converts_real_files() {
         let tools = Tools::detect();
@@ -336,7 +345,7 @@ mod tests {
         let d = temp_dir("matrix");
         let ok = |r: Result<PathBuf, String>| r.expect("sample");
         let txt = d.join("s.txt");
-        std::fs::write(&txt, "hello cyclone").unwrap();
+        std::fs::write(&txt, SENTINEL).unwrap();
         // A real 64x64 image: the hand-written 1x1 PNG gives a JPEG that sips cannot read back.
         let png = d.join("s.png");
         let made = Command::new(Tools::find("ffmpeg").unwrap())
@@ -384,9 +393,29 @@ mod tests {
             let from = Kind::from_path(&src).unwrap();
             for target in from.targets(tools) {
                 count += 1;
-                match convert(&src, target, tools) {
-                    Ok(out) if std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) => {}
-                    other => failures.push(format!("{} ({}) -> {}: {:?}", from.label(), src.display(), target.label(), other)),
+                let label = format!("{} ({}) -> {}", from.label(), src.display(), target.label());
+                let before = std::fs::read(&src).unwrap();
+                let result = convert(&src, target, tools);
+                if std::fs::read(&src).unwrap() != before {
+                    failures.push(format!("{label}: the source file changed"));
+                }
+                let out = match result {
+                    Ok(out) => out,
+                    Err(e) => {
+                        failures.push(format!("{label}: {e}"));
+                        continue;
+                    }
+                };
+                if let Err(e) = verify::verify(&out, target) {
+                    failures.push(format!("{label}: damaged: {e}"));
+                    continue;
+                }
+                // The words must survive, and exactly once: the LibreOffice PDF import once doubled them.
+                if let (Ok(a), Ok(b)) = (verify::readback(&src, from), verify::readback(&out, target)) {
+                    let found = b.matches(SENTINEL).count();
+                    if a.contains(SENTINEL) && found != 1 {
+                        failures.push(format!("{label}: the sample sentence appears {found} times, expected 1"));
+                    }
                 }
             }
         }
