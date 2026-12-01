@@ -38,7 +38,7 @@ Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notari
 
 - Done: format table and conversion (`formats.rs`, `convert.rs`), the Shift-drag state machine and monitor (PR #5), the Wheel (PR #4), app wiring and `scripts/build-app.sh` (PR #6, branch `feat/app`, ready for review; it already contains #4 and #5).
 - Verified: unit tests pass, the app builds and launches and stays running.
-- Not verified: a real Shift-drag in Finder, `office2pdf` on real DOCX/XLSX/PPTX files, the Wheel above full-screen apps, more than one screen.
+- Not verified: a real Shift-drag in Finder, the Wheel above full-screen apps, more than one screen.
 
 ## Rules for working here
 

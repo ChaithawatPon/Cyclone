@@ -335,7 +335,6 @@ mod tests {
     }
 
     /// Every pair the Wheel can offer, run on real files. Needs LibreOffice and ffmpeg; pandoc pairs run only if installed.
-    /// PPTX and ODP sources are not covered (no easy way to make a sample).
     #[test]
     fn every_offered_pair_converts_real_files() {
         let tools = Tools::detect();
@@ -421,6 +420,50 @@ mod tests {
         std::fs::write(&bad, b"not a pdf").unwrap();
         assert!(convert(&bad, Kind::Txt, Tools::default()).is_err());
         assert!(!d.join("scan.txt").exists());
+    }
+
+    /// One-slide flat ODP with the text "hello slide". LibreOffice turns it into a real ODP and a real PPTX.
+    const FLAT_ODP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="p1"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="4cm"><draw:text-box><text:p>hello slide</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>"#;
+
+    /// Real PPTX and ODP sources: every slice they offer must give a real file, and the PDF must hold the slide text.
+    #[test]
+    fn pptx_and_odp_sources_convert() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("slides");
+        let flat = d.join("deck.fodp");
+        std::fs::write(&flat, FLAT_ODP).unwrap();
+        // Own profile folder: this runs beside the tests that use the shared one.
+        for ext in ["odp", "pptx"] {
+            let made = Command::new(Tools::find("soffice").unwrap())
+                .arg(format!("-env:UserInstallation=file://{}", d.join("profile").display()))
+                .args(["--headless", "--convert-to", ext, "--outdir"])
+                .arg(&d)
+                .arg(&flat)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "sample {ext} failed");
+        }
+        for name in ["deck.odp", "deck.pptx"] {
+            let src = d.join(name);
+            let from = Kind::from_path(&src).unwrap();
+            let targets = from.targets(tools);
+            assert!(targets.contains(&Kind::Pdf), "{name} offers no PDF");
+            for target in targets {
+                let out = convert(&src, target, tools).unwrap_or_else(|e| panic!("{name} -> {}: {e}", target.label()));
+                let bytes = std::fs::read(&out).unwrap();
+                match target {
+                    Kind::Pdf => {
+                        assert!(bytes.starts_with(b"%PDF"), "{name}: not a PDF");
+                        assert!(crate::pdftext::text(&out).unwrap().contains("hello slide"), "{name}: PDF lost the slide text");
+                    }
+                    _ => assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label()),
+                }
+            }
+        }
     }
 
     #[test]
