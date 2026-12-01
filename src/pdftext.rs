@@ -13,6 +13,11 @@ unsafe extern "C" {}
 
 /// All text of the PDF, pages joined by PDFKit. A scan (pictures only) has none, which is an error.
 pub fn text(path: &Path) -> Result<String, String> {
+    // Runs on worker threads, which have no autorelease pool of their own.
+    objc2::rc::autoreleasepool(|_| read(path))
+}
+
+fn read(path: &Path) -> Result<String, String> {
     let class = AnyClass::get(c"PDFDocument").ok_or("PDFKit is not available")?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let doc: Option<Retained<AnyObject>> = unsafe {
