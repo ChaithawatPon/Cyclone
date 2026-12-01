@@ -1,0 +1,6 @@
+{
+  "integrationBranch": "development",
+  "protectedBranches": ["main"],
+  "testCommand": ["cargo","test"],
+  "ticketPattern": "#\\d+"
+}
