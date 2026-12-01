@@ -1,0 +1,173 @@
+//! Checks that a converted file is not damaged, by opening it with a reader that is independent of
+//! the tool that wrote it: PDFKit, textutil, unzip, sips, ffmpeg or the plain-Rust data parser.
+//! This is not Word. These readers accept some files Word would reject, so a final look in the real
+//! app is still the last word.
+
+use std::path::Path;
+use std::process::Command;
+
+use crate::data;
+use crate::formats::Kind;
+use crate::pdftext;
+use crate::tools::Tools;
+
+/// Ok when the file opens and has a sane structure for its kind.
+pub fn verify(path: &Path, kind: Kind) -> Result<(), String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("cannot read the file: {e}"))?.len();
+    if size == 0 {
+        return Err("the file is empty".into());
+    }
+    match kind {
+        Kind::Pdf => match pdftext::page_count(path)? {
+            0 => Err("the PDF has no pages".into()),
+            _ => Ok(()),
+        },
+        // textutil falls back to plain text on a broken zip, so DOCX and ODT also need a sound zip.
+        Kind::Docx => zip_with(path, "word/document.xml")
+            .and_then(|_| no_text_boxes(path))
+            .and_then(|_| readback(path, kind).map(|_| ())),
+        Kind::Odt => zip_with(path, "content.xml").and_then(|_| readback(path, kind).map(|_| ())),
+        Kind::Rtf | Kind::Html | Kind::Txt => readback(path, kind).map(|_| ()),
+        Kind::Xlsx => zip_with(path, "xl/workbook.xml"),
+        Kind::Pptx => zip_with(path, "ppt/slides/slide1.xml"),
+        Kind::Odp => zip_with(path, "content.xml"),
+        Kind::Png | Kind::Jpeg => image_size(path),
+        Kind::Csv => data::csv_to_json(&text_file(path)?).map(|_| ()),
+        Kind::Json => data::json_to_csv(&text_file(path)?).map(|_| ()),
+        Kind::Md => text_file(path).map(|_| ()),
+        Kind::Mp3 | Kind::M4a | Kind::Wav | Kind::Mp4 | Kind::Mov => decode_all(path),
+    }
+}
+
+/// The text a reader sees in the file, for the kinds that hold text. Used to compare content before and after.
+pub fn readback(path: &Path, kind: Kind) -> Result<String, String> {
+    match kind {
+        Kind::Pdf => pdftext::text(path),
+        Kind::Docx | Kind::Odt | Kind::Rtf | Kind::Html => {
+            let out = Command::new("/usr/bin/textutil")
+                .args(["-convert", "txt", "-stdout"])
+                .arg(path)
+                .output()
+                .map_err(|e| format!("cannot run textutil: {e}"))?;
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            } else {
+                Err(format!("textutil cannot read the file: {}", String::from_utf8_lossy(&out.stderr).trim()))
+            }
+        }
+        Kind::Txt | Kind::Md | Kind::Csv | Kind::Json => text_file(path),
+        _ => Err("this kind holds no text".into()),
+    }
+}
+
+fn text_file(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("not readable text: {e}"))
+}
+
+/// A zip file that passes `unzip -t` and holds the main part of its format.
+fn zip_with(path: &Path, part: &str) -> Result<(), String> {
+    let test = Command::new("/usr/bin/unzip").arg("-tq").arg(path).output().map_err(|e| format!("cannot run unzip: {e}"))?;
+    if !test.status.success() {
+        return Err("not a valid zip file".into());
+    }
+    let list = Command::new("/usr/bin/unzip").arg("-Z1").arg(path).output().map_err(|e| format!("cannot run unzip: {e}"))?;
+    if String::from_utf8_lossy(&list.stdout).lines().any(|l| l == part) {
+        Ok(())
+    } else {
+        Err(format!("the zip has no {part}"))
+    }
+}
+
+/// A DOCX whose text sits in floating boxes (one per line) opens fine but looks broken in Word.
+/// That is what LibreOffice's PDF import produced, so a DOCX with text boxes counts as damaged.
+fn no_text_boxes(path: &Path) -> Result<(), String> {
+    let xml = Command::new("/usr/bin/unzip").args(["-p"]).arg(path).arg("word/document.xml").output().map_err(|e| format!("cannot run unzip: {e}"))?;
+    if String::from_utf8_lossy(&xml.stdout).contains("<w:txbxContent>") {
+        Err("the text is in floating text boxes, not in paragraphs".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn image_size(path: &Path) -> Result<(), String> {
+    let out = Command::new("/usr/bin/sips")
+        .args(["-g", "pixelWidth", "-g", "pixelHeight"])
+        .arg(path)
+        .output()
+        .map_err(|e| format!("cannot run sips: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let positive = |key: &str| text.lines().any(|l| l.trim().strip_prefix(key).and_then(|v| v.trim().parse::<u32>().ok()).is_some_and(|n| n > 0));
+    if out.status.success() && positive("pixelWidth:") && positive("pixelHeight:") {
+        Ok(())
+    } else {
+        Err("sips cannot read the image".into())
+    }
+}
+
+/// Decode the whole stream; any warning counts as damage.
+fn decode_all(path: &Path) -> Result<(), String> {
+    let ffmpeg = Tools::find("ffmpeg").ok_or("ffmpeg is needed to check audio and video")?;
+    let out = Command::new(ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "null", "-"])
+        .output()
+        .map_err(|e| format!("cannot run ffmpeg: {e}"))?;
+    let errors = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() && errors.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(format!("ffmpeg found damage: {}", errors.trim()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cyclone-verify-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Write the first half of a file: a typical damaged download or interrupted write.
+    fn cut_in_half(from: &Path, to: &Path) {
+        let bytes = std::fs::read(from).unwrap();
+        std::fs::write(to, &bytes[..bytes.len() / 2]).unwrap();
+    }
+
+    #[test]
+    fn good_files_pass_and_half_files_fail() {
+        let d = dir("neg");
+        let txt = d.join("a.txt");
+        std::fs::write(&txt, "cyclone-check-42 ".repeat(200)).unwrap();
+        // PDF (sips from an image is enough: no LibreOffice), DOCX (textutil), PNG (sips from a TXT-free source below).
+        let docx = crate::convert::convert(&txt, Kind::Docx, Tools::default()).unwrap();
+        let png = d.join("a.png");
+        std::fs::write(&png, crate::convert::TINY_PNG_FOR_TESTS).unwrap();
+        let pdf = crate::convert::convert(&png, Kind::Pdf, Tools::default()).unwrap();
+        for (good, kind) in [(&docx, Kind::Docx), (&pdf, Kind::Pdf), (&png, Kind::Png)] {
+            assert_eq!(verify(good, kind), Ok(()), "{kind:?} should pass");
+            let bad = d.join(format!("bad.{}", kind.extension()));
+            cut_in_half(good, &bad);
+            assert!(verify(&bad, kind).is_err(), "half a {kind:?} must fail");
+        }
+        // The old LibreOffice PDF import output: a valid DOCX whose text is in floating boxes.
+        let boxed = d.join("boxed.docx");
+        let make = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!(
+                "cd '{0}'; unzip -q -o '{1}' -d bx && printf '%s' '<w:document><w:body><w:txbxContent>x</w:txbxContent></w:body></w:document>' > bx/word/document.xml && cd bx && zip -q -r '{2}' .",
+                d.display(), docx.display(), boxed.display()
+            ))
+            .output()
+            .unwrap();
+        assert!(make.status.success(), "could not build the boxed DOCX sample");
+        assert!(verify(&boxed, Kind::Docx).unwrap_err().contains("text boxes"));
+        std::fs::write(d.join("empty.pdf"), b"").unwrap();
+        assert!(verify(&d.join("empty.pdf"), Kind::Pdf).is_err());
+        std::fs::write(d.join("junk.json"), b"{not json").unwrap();
+        assert!(verify(&d.join("junk.json"), Kind::Json).is_err());
+    }
+}

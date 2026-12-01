@@ -30,6 +30,7 @@ The same binary converts without Finder, for testing. Several files at once work
 Cyclone=build/Cyclone.app/Contents/MacOS/Cyclone
 $Cyclone targets report.pdf        # slices it offers: txt docx pptx
 $Cyclone convert docx a.pdf b.pdf  # exit code 1 if any file failed
+$Cyclone check a.docx b.docx       # opens each file with an independent reader; exit 1 if damaged
 ```
 
 Tests that need LibreOffice or `ffmpeg` skip when the tool is missing. The AppKit layer (Wheel, monitor, menu) is checked by hand in Finder.

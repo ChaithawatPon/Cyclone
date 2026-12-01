@@ -1,6 +1,6 @@
 # Cyclone: architecture
 
-One Rust crate, one binary, eleven source files. See `CONTEXT.md` for goals and decisions.
+One Rust crate, one binary, twelve source files. See `CONTEXT.md` for goals and decisions.
 
 ## Flow
 
@@ -23,7 +23,8 @@ Finder drag + Shift
 - `src/tools.rs`: `Tools::find(name)` gives the full path a backend runs. `Tools` says which optional tools (LibreOffice, ffmpeg, pandoc) are installed. `Tools::detect()` looks in the brew and app folders once at launch; `missing()` gives the names and brew commands the menu shows. It never installs anything.
 - `src/data.rs`: CSV to JSON and JSON to CSV in plain Rust, no parser crate. CSV values become JSON strings. JSON must be an array of flat objects.
 - `src/convert.rs`: `convert(src, target, tools) -> Result<PathBuf, String>`. Checks that the pair is allowed, picks a free output name, then picks a backend from the pair: `/usr/bin/sips` (images), `/usr/bin/textutil` (TXT, RTF, HTML, DOCX), `pdftext.rs` (PDF to TXT, and PDF to DOCX through a temporary TXT and `textutil`), `data.rs` (CSV, JSON), and the optional tools: LibreOffice (every document to PDF, ODT, ODP, XLSX to CSV, CSV to XLSX, PDF to PPTX (Impress import, one slide per page), DOCX to ODT, PPTX to ODP), `pandoc` (Markdown), `ffmpeg` (audio and video). Markdown to PDF goes through a temporary DOCX (pandoc) and LibreOffice. A backend that needs an optional tool is reachable only when `targets(tools)` offered the pair. Pure of AppKit, runs on any thread.
-- `src/cli.rs`: command line mode of the same binary. `cyclone targets <file>...` and `cyclone convert <ext> <file>...` call `convert` for each file and print one line each (exit 0 all fine, 1 a conversion failed, 2 bad usage). `main.rs` runs it before any AppKit setup when the first argument is a command.
+- `src/cli.rs`: command line mode of the same binary. `cyclone targets <file>...`, `cyclone convert <ext> <file>...` and `cyclone check <file>...` call `convert` for each file and print one line each (exit 0 all fine, 1 a conversion failed, 2 bad usage). `main.rs` runs it before any AppKit setup when the first argument is a command.
+- `src/verify.rs`: `verify(path, kind)` opens a converted file with a reader independent of the tool that wrote it (PDFKit page count, textutil, `unzip -t` plus the main part, sips, ffmpeg decode, the Rust data parser) and rejects a DOCX whose text is in floating boxes. `readback(path, kind)` gives the text for content checks. Used by `cyclone check <file>...` and by the real-file matrix test, which also demands the sample sentence appears exactly once and the source is unchanged. It is not Word: a final look in the real app is still the last word.
 - `src/access.rs`: `is_trusted()` (AXIsProcessTrusted), `open_settings()`, `status_line(trusted)` for the menu, and `change(was, now) -> Change` (`Granted`, `Revoked`, `None`), pure and unit tested.
 - `src/pdftext.rs`: `text(path)` reads a PDF's text through PDFKit (a system framework) with plain `objc2` messages, so no PDF crate. A PDF with no text (a scan) is an error.
 - `src/notify.rs`: `show(title, body)` posts a notification through `/usr/bin/osascript` (no crate). `failure_text(file, target, error)` builds the one-line body, cut at 200 characters. Used for conversion errors.

@@ -9,6 +9,7 @@ mod monitor;
 mod notify;
 mod pdftext;
 mod tools;
+mod verify;
 mod wheel;
 
 use std::cell::{Cell, RefCell};
