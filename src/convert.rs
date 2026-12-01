@@ -64,11 +64,20 @@ fn name_with_ext(stem: &std::ffi::OsStr, ext: &str) -> std::ffi::OsString {
 
 /// Convert `src` to `target`. Returns the path of the new file.
 pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String> {
+    // A relative name starting with `-` would be read as a flag by the backends.
+    let dashed;
+    let src = if src.is_relative() && src.to_string_lossy().starts_with('-') {
+        dashed = Path::new(".").join(src);
+        dashed.as_path()
+    } else {
+        src
+    };
     let from = Kind::from_path(src).ok_or("unsupported file type")?;
     if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
     let out = free_path(src, target);
+    let is_lo = matches!(backend(from, target), Backend::LibreOffice);
     let done = (|| -> Result<(), String> {
     match backend(from, target) {
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
@@ -88,7 +97,10 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     Ok(())
     })();
     if let Err(e) = done {
-        let _ = std::fs::remove_file(&out); // only a path free_path just chose, so never a user's file
+        // free_path chose `out`, so it is ours to remove. LibreOffice cleans up itself: its `out` may be a file that appeared late.
+        if !is_lo {
+            let _ = std::fs::remove_file(&out);
+        }
         return Err(e);
     }
     Ok(out)
@@ -209,9 +221,23 @@ fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
     let ran = run_limited(cmd, "LibreOffice", TOOL_TIMEOUT);
     let made = dir.join(name_with_ext(src.file_stem().unwrap_or_default(), target.extension()));
-    let moved = ran.and_then(|_| std::fs::copy(&made, out).map(|_| ()).map_err(|e| format!("LibreOffice made no file: {e}")));
+    let moved = ran.and_then(|_| copy_new(&made, out));
     let _ = std::fs::remove_dir_all(&dir);
     moved
+}
+
+/// Copy `from` to `to`, refusing to overwrite. Removes `to` again if the copy fails halfway.
+fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
+    let mut input = std::fs::File::open(from).map_err(|e| format!("LibreOffice made no file: {e}"))?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+    std::io::copy(&mut input, &mut output).map(|_| ()).map_err(|e| {
+        let _ = std::fs::remove_file(to);
+        format!("cannot write file: {e}")
+    })
 }
 
 /// Turn a finished process into Ok or an error that includes what it printed.
@@ -385,10 +411,34 @@ mod tests {
         let pdf = convert(&txt, Kind::Pdf, tools).unwrap();
         let docx = convert(&pdf, Kind::Docx, tools).unwrap();
         assert!(docx.exists() && pdf.exists());
+        let xml = Command::new("/usr/bin/unzip").args(["-p"]).arg(&docx).arg("word/document.xml").output().unwrap();
+        assert!(String::from_utf8_lossy(&xml.stdout).contains("hello libreoffice"), "docx lost the text");
     }
 
-    /// Every pair the Wheel can offer, run on real files. Needs LibreOffice and ffmpeg; pandoc pairs run only if installed.
-    /// PPTX and ODP sources are not covered (no easy way to make a sample).
+    #[test]
+    fn copy_new_refuses_to_overwrite() {
+        let d = temp_dir("copynew");
+        let (a, b) = (d.join("a"), d.join("b"));
+        std::fs::write(&a, "new").unwrap();
+        std::fs::write(&b, "user data").unwrap();
+        assert!(copy_new(&a, &b).is_err());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "user data");
+        let c = d.join("c");
+        copy_new(&a, &c).unwrap();
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "new");
+    }
+
+    #[test]
+    fn leading_dash_name_is_not_a_flag() {
+        // Relative on purpose; the file lands in the cwd (the repo root under cargo test) and is removed.
+        let (src, out) = (Path::new("-x.png"), Path::new("./-x.jpg"));
+        std::fs::write(src, TINY_PNG).unwrap();
+        let result = convert(src, Kind::Jpeg, Tools::default());
+        let _ = std::fs::remove_file(src);
+        let _ = std::fs::remove_file(out);
+        assert_eq!(result.unwrap(), out);
+    }
+
     #[test]
     fn every_offered_pair_converts_real_files() {
         let tools = Tools::detect();
@@ -411,6 +461,8 @@ mod tests {
         std::fs::write(&csv, "a,b\n1,2\n").unwrap();
         let json = d.join("s.json");
         std::fs::write(&json, "[{\"a\": \"1\"}]").unwrap();
+        let md = d.join("s.md");
+        std::fs::write(&md, "# Title\n\nhello\n").unwrap();
         let docx = ok(convert(&txt, Kind::Docx, tools));
         let wav = d.join("s.wav");
         let mp4 = d.join("s.mp4");
@@ -426,6 +478,7 @@ mod tests {
             png.clone(),
             ok(convert(&png, Kind::Jpeg, tools)),
             txt.clone(),
+            md,
             ok(convert(&txt, Kind::Rtf, tools)),
             ok(convert(&txt, Kind::Html, tools)),
             docx.clone(),

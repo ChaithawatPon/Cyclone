@@ -18,7 +18,7 @@ It started as a Swift/AppKit app called DragDrop. The old code is kept in `legac
 
 Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Documents (DOCX, XLSX, PPTX) convert to PDF through the `office2pdf` crate. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`, and to PDF through a temporary DOCX. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. Optional tools, installed by Pon with brew and only detected by Cyclone: LibreOffice (ODT, ODP, CSV from XLSX, PDF to DOCX), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A PDF has no slices. A file's own format is never shown as a slice.
 
-Out of scope: TIFF, BMP, ODT, ODS, ODP, PDF to DOCX, shrinking or compressing files, Intel Macs, notarization, the App Store.
+Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notarization, the App Store.
 
 ## Decisions already made
 
