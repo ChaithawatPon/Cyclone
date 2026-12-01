@@ -128,7 +128,11 @@ fn run_ffmpeg(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), St
 /// LibreOffice writes `<stem>.<ext>` into an empty temp folder, then the file is moved to `out`.
 fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
     let soffice = Tools::find("soffice").ok_or("LibreOffice not found")?;
+    // One run at a time: two runs share the profile folder, and a shared output folder would be wiped by the first to finish.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("cyclone-lo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make temp folder: {e}"))?;
     let format = match target {
         Kind::Docx => "docx:MS Word 2007 XML",
