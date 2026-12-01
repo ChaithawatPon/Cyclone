@@ -17,11 +17,19 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
         Backend::Textutil => run_textutil(src, target, &out)?,
         Backend::Pandoc => run_pandoc(src, target, &out)?,
-        Backend::LibreOffice => run_libreoffice(src, from, target, &out)?,
+        Backend::LibreOffice => run_libreoffice(src, target, &out)?,
         Backend::Ffmpeg => run_ffmpeg(src, from, target, &out)?,
         Backend::PdfText => {
             let text = crate::pdftext::text(src)?;
-            std::fs::write(&out, text).map_err(|e| format!("cannot write file: {e}"))?;
+            if target == Kind::Docx {
+                // Flowing paragraphs. LibreOffice's PDF import makes one floating text box per line, which Word shows broken.
+                let tmp = temp_file("txt");
+                let result = std::fs::write(&tmp, text).map_err(|e| format!("cannot write file: {e}")).and_then(|_| run_textutil(&tmp, Kind::Docx, &out));
+                let _ = std::fs::remove_file(&tmp);
+                result?;
+            } else {
+                std::fs::write(&out, text).map_err(|e| format!("cannot write file: {e}"))?;
+            }
         }
         Backend::MarkdownToPdf => via_docx(&out, |tmp| run_pandoc(src, Kind::Docx, tmp))?,
         Backend::Data => {
@@ -50,8 +58,8 @@ fn backend(from: Kind, target: Kind) -> Backend {
     match (from, target) {
         (Png | Jpeg, _) => Backend::Sips,
         (Csv, Json) | (Json, Csv) => Backend::Data,
-        (Pdf, Txt) => Backend::PdfText,
-        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Docx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
+        (Pdf, Txt | Docx) => Backend::PdfText,
+        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Pptx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
         (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
         (Md, Pdf) => Backend::MarkdownToPdf,
         (Md, _) | (_, Md) => Backend::Pandoc,
@@ -60,13 +68,17 @@ fn backend(from: Kind, target: Kind) -> Backend {
     }
 }
 
-/// Make a temporary DOCX with `make`, print it to `out` with LibreOffice, always remove the temp file.
-fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    // A counter in the name: two conversions at once must not share one temp file.
+/// A new temp file name. A counter in the name: two conversions at once must not share one temp file.
+fn temp_file(ext: &str) -> PathBuf {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("cyclone-{}-{n}.docx", std::process::id()));
-    let result = make(&tmp).and_then(|_| run_libreoffice(&tmp, Kind::Docx, Kind::Pdf, out));
+    std::env::temp_dir().join(format!("cyclone-{}-{n}.{ext}", std::process::id()))
+}
+
+/// Make a temporary DOCX with `make`, print it to `out` with LibreOffice, always remove the temp file.
+fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let tmp = temp_file("docx");
+    let result = make(&tmp).and_then(|_| run_libreoffice(&tmp, Kind::Pdf, out));
     let _ = std::fs::remove_file(&tmp);
     result
 }
@@ -98,7 +110,7 @@ fn run_sips(src: &Path, format: &str, out: &Path) -> Result<(), String> {
 fn run_textutil(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     let format = target.textutil_name().ok_or("textutil cannot write this kind")?;
     let result = Command::new("/usr/bin/textutil")
-        .args(["-convert", format])
+        .args(["-convert", format, "-encoding", "UTF-8"])
         .arg(src)
         .arg("-output")
         .arg(out)
@@ -130,7 +142,7 @@ fn run_ffmpeg(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), St
 }
 
 /// LibreOffice writes `<stem>.<ext>` into an empty temp folder, then the file is moved to `out`.
-fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
+fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     let soffice = Tools::find("soffice").ok_or("LibreOffice not found")?;
     // One run at a time: two runs share the profile folder, and a shared output folder would be wiped by the first to finish.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -145,8 +157,13 @@ fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(
     let mut cmd = Command::new(soffice);
     // Own profile folder so a LibreOffice window Pon already has open does not block the run.
     cmd.arg("-env:UserInstallation=file:///tmp/cyclone-lo-profile").arg("--headless");
-    if from == Kind::Pdf {
-        cmd.arg("--infilter=writer_pdf_import");
+    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
+    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        cmd.arg("--infilter=impress_pdf_import");
+    }
+    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
+    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        cmd.arg("--infilter=impress_pdf_import");
     }
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
     let ran = finish(cmd.output(), "LibreOffice");
@@ -255,7 +272,7 @@ mod tests {
         assert!(matches!(backend(Png, Pdf), Backend::Sips));
         assert!(matches!(backend(Docx, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Odt, Pdf), Backend::LibreOffice));
-        assert!(matches!(backend(Pdf, Docx), Backend::LibreOffice));
+        assert!(matches!(backend(Pdf, Docx), Backend::PdfText));
         assert!(matches!(backend(Xlsx, Csv), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Xlsx), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Json), Backend::Data));
@@ -394,6 +411,28 @@ mod tests {
         }
         eprintln!("matrix: {count} conversions, {} failed", failures.len());
         assert!(failures.is_empty(), "failed pairs:\n{}", failures.join("\n"));
+    }
+
+    /// Regression: LibreOffice's PDF import gave one floating text box per line and Word showed a broken page.
+    #[test]
+    fn pdf_to_docx_is_flowing_text_not_text_boxes() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("pdfdocx");
+        let src = d.join("a.txt");
+        std::fs::write(&src, "hello report\n\nสวัสดี line two").unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
+        let docx = convert(&pdf, Kind::Docx, tools).unwrap();
+        let xml = Command::new("/usr/bin/unzip").args(["-p"]).arg(&docx).arg("word/document.xml").output().unwrap();
+        let xml = String::from_utf8_lossy(&xml.stdout);
+        assert!(xml.contains("hello report") && xml.contains("line two"), "words missing: {xml}");
+        assert!(!xml.contains("txbxContent"), "text boxes in the DOCX");
+        let pptx = convert(&pdf, Kind::Pptx, tools).unwrap();
+        let slide = Command::new("/usr/bin/unzip").args(["-p"]).arg(&pptx).arg("ppt/slides/slide1.xml").output().unwrap();
+        assert!(String::from_utf8_lossy(&slide.stdout).contains("hello report"), "slide 1 lost the text");
+        assert!(pdf.exists() && docx.exists());
     }
 
     #[test]
