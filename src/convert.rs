@@ -17,14 +17,11 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
         Backend::Office => run_office(src, &out)?,
         Backend::Textutil => run_textutil(src, target, &out)?,
-        Backend::TextToPdf => {
-            // textutil cannot write PDF: make a temporary DOCX, then print it with office2pdf.
-            let tmp = std::env::temp_dir().join(format!("cyclone-{}.docx", std::process::id()));
-            run_textutil(src, Kind::Docx, &tmp)?;
-            let pdf = run_office(&tmp, &out);
-            let _ = std::fs::remove_file(&tmp);
-            pdf?
-        }
+        Backend::Pandoc => run_pandoc(src, target, &out)?,
+        Backend::LibreOffice => run_libreoffice(src, from, target, &out)?,
+        Backend::Ffmpeg => run_ffmpeg(src, from, target, &out)?,
+        Backend::TextToPdf => via_docx(&out, |tmp| run_textutil(src, Kind::Docx, tmp))?,
+        Backend::MarkdownToPdf => via_docx(&out, |tmp| run_pandoc(src, Kind::Docx, tmp))?,
         Backend::Data => {
             let text = std::fs::read_to_string(src).map_err(|e| format!("cannot read file: {e}"))?;
             let converted = if from == Kind::Csv { data::csv_to_json(&text)? } else { data::json_to_csv(&text)? };
@@ -38,19 +35,36 @@ enum Backend {
     Sips,
     Office,
     Textutil,
+    Pandoc,
+    LibreOffice,
+    Ffmpeg,
     TextToPdf,
+    MarkdownToPdf,
     Data,
 }
 
 /// Which program does this conversion. Only called for pairs `targets()` allows.
 fn backend(from: Kind, target: Kind) -> Backend {
+    use Kind::*;
     match (from, target) {
-        (Kind::Png | Kind::Jpeg, _) => Backend::Sips,
-        (Kind::Csv | Kind::Json, _) => Backend::Data,
-        (Kind::Txt | Kind::Rtf | Kind::Html, Kind::Pdf) => Backend::TextToPdf,
-        (_, Kind::Pdf) => Backend::Office,
+        (Png | Jpeg, _) => Backend::Sips,
+        (Csv, Json) | (Json, Csv) => Backend::Data,
+        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Docx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
+        (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
+        (Md, Pdf) => Backend::MarkdownToPdf,
+        (Md, _) | (_, Md) => Backend::Pandoc,
+        (Txt | Rtf | Html, Pdf) => Backend::TextToPdf,
+        (_, Pdf) => Backend::Office,
         _ => Backend::Textutil,
     }
+}
+
+/// Make a temporary DOCX with `make`, print it to `out` with office2pdf, always remove the temp file.
+fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("cyclone-{}.docx", std::process::id()));
+    let result = make(&tmp).and_then(|_| run_office(&tmp, out));
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 /// `name.ext`, or `name 2.ext`, `name 3.ext`... when taken.
@@ -73,13 +87,8 @@ fn run_sips(src: &Path, format: &str, out: &Path) -> Result<(), String> {
         .arg(src)
         .arg("--out")
         .arg(out)
-        .output()
-        .map_err(|e| format!("cannot run sips: {e}"))?;
-    if result.status.success() {
-        Ok(())
-    } else {
-        Err(format!("sips failed: {}", String::from_utf8_lossy(&result.stderr).trim()))
-    }
+        .output();
+    finish(result, "sips")
 }
 
 fn run_textutil(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
@@ -89,12 +98,63 @@ fn run_textutil(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
         .arg(src)
         .arg("-output")
         .arg(out)
-        .output()
-        .map_err(|e| format!("cannot run textutil: {e}"))?;
+        .output();
+    finish(result, "textutil")
+}
+
+fn run_pandoc(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
+    let pandoc = Tools::find("pandoc").ok_or("pandoc not found")?;
+    let mut cmd = Command::new(pandoc);
+    cmd.arg(src).arg("-o").arg(out);
+    match target {
+        Kind::Md => cmd.args(["-t", "gfm"]),
+        Kind::Txt => cmd.args(["-t", "plain"]),
+        _ => &mut cmd,
+    };
+    finish(cmd.output(), "pandoc")
+}
+
+fn run_ffmpeg(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
+    let ffmpeg = Tools::find("ffmpeg").ok_or("ffmpeg not found")?;
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-n", "-i"]).arg(src);
+    if from.is_video() && !target.is_video() {
+        cmd.arg("-vn"); // video to audio: drop the picture
+    }
+    cmd.arg(out);
+    finish(cmd.output(), "ffmpeg")
+}
+
+/// LibreOffice writes `<stem>.<ext>` into an empty temp folder, then the file is moved to `out`.
+fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
+    let soffice = Tools::find("soffice").ok_or("LibreOffice not found")?;
+    let dir = std::env::temp_dir().join(format!("cyclone-lo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make temp folder: {e}"))?;
+    let format = match target {
+        Kind::Docx => "docx:MS Word 2007 XML",
+        other => other.extension(),
+    };
+    let mut cmd = Command::new(soffice);
+    // Own profile folder so a LibreOffice window Pon already has open does not block the run.
+    cmd.arg("-env:UserInstallation=file:///tmp/cyclone-lo-profile").arg("--headless");
+    if from == Kind::Pdf {
+        cmd.arg("--infilter=writer_pdf_import");
+    }
+    cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
+    let ran = finish(cmd.output(), "LibreOffice");
+    let made = dir.join(src.file_stem().unwrap_or_default()).with_extension(target.extension());
+    let moved = ran.and_then(|_| std::fs::copy(&made, out).map(|_| ()).map_err(|e| format!("LibreOffice made no file: {e}")));
+    let _ = std::fs::remove_dir_all(&dir);
+    moved
+}
+
+/// Turn a finished process into Ok or an error that includes what it printed.
+fn finish(result: std::io::Result<std::process::Output>, name: &str) -> Result<(), String> {
+    let result = result.map_err(|e| format!("cannot run {name}: {e}"))?;
     if result.status.success() {
         Ok(())
     } else {
-        Err(format!("textutil failed: {}", String::from_utf8_lossy(&result.stderr).trim()))
+        Err(format!("{name} failed: {}", String::from_utf8_lossy(&result.stderr).trim()))
     }
 }
 
@@ -180,6 +240,85 @@ mod tests {
         let out = convert(&src, Kind::Json, Tools::default()).unwrap();
         assert_eq!(out, d.join("a.json"));
         assert!(std::fs::read_to_string(out).unwrap().contains("\"x\": \"1\""));
+    }
+
+    #[test]
+    fn every_offered_pair_has_a_backend_that_matches_its_tool() {
+        use Kind::*;
+        assert!(matches!(backend(Png, Pdf), Backend::Sips));
+        assert!(matches!(backend(Docx, Pdf), Backend::Office));
+        assert!(matches!(backend(Odt, Pdf), Backend::LibreOffice));
+        assert!(matches!(backend(Pdf, Docx), Backend::LibreOffice));
+        assert!(matches!(backend(Xlsx, Csv), Backend::LibreOffice));
+        assert!(matches!(backend(Csv, Xlsx), Backend::LibreOffice));
+        assert!(matches!(backend(Csv, Json), Backend::Data));
+        assert!(matches!(backend(Txt, Pdf), Backend::TextToPdf));
+        assert!(matches!(backend(Md, Pdf), Backend::MarkdownToPdf));
+        assert!(matches!(backend(Md, Html), Backend::Pandoc));
+        assert!(matches!(backend(Docx, Md), Backend::Pandoc));
+        assert!(matches!(backend(Docx, Txt), Backend::Textutil));
+        assert!(matches!(backend(Mp4, Mp3), Backend::Ffmpeg));
+    }
+
+    #[test]
+    fn missing_tool_gives_an_error_not_a_crash() {
+        // With no optional tool allowed, the pair is rejected before any program runs.
+        let none = Tools::default();
+        assert!(convert(Path::new("a.wav"), Kind::Mp3, none).is_err());
+        assert!(convert(Path::new("a.md"), Kind::Html, none).is_err());
+        assert!(convert(Path::new("a.pdf"), Kind::Docx, none).is_err());
+    }
+
+    fn tool_tests_skip(found: bool, name: &str) -> bool {
+        if !found {
+            eprintln!("skipped: {name} is not installed");
+        }
+        !found
+    }
+
+    #[test]
+    fn markdown_to_html_with_pandoc() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.pandoc, "pandoc") {
+            return;
+        }
+        let d = temp_dir("pandoc");
+        let src = d.join("a.md");
+        std::fs::write(&src, "# Title\n\nhello\n").unwrap();
+        let out = convert(&src, Kind::Html, tools).unwrap();
+        assert!(std::fs::read_to_string(out).unwrap().contains("Title"));
+    }
+
+    #[test]
+    fn wav_to_mp3_with_ffmpeg() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.ffmpeg, "ffmpeg") {
+            return;
+        }
+        let d = temp_dir("ffmpeg");
+        let src = d.join("a.wav");
+        let made = Command::new(Tools::find("ffmpeg").unwrap())
+            .args(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let out = convert(&src, Kind::Mp3, tools).unwrap();
+        assert!(out.exists() && src.exists());
+    }
+
+    #[test]
+    fn pdf_to_docx_with_libreoffice() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("lo");
+        let txt = d.join("a.txt");
+        std::fs::write(&txt, "hello libreoffice").unwrap();
+        let pdf = convert(&txt, Kind::Pdf, tools).unwrap();
+        let docx = convert(&pdf, Kind::Docx, tools).unwrap();
+        assert!(docx.exists() && pdf.exists());
     }
 
     #[test]
