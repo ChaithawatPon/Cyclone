@@ -34,4 +34,6 @@ $Cyclone check a.docx b.docx       # opens each file with an independent reader;
 $Cyclone check ~/Documents/pdfs    # a folder is searched, with a summary line at the end
 ```
 
+`scripts/test-3x.sh` runs the suite three times in a row and lists any check skipped for a missing tool.
+
 Tests that need LibreOffice or `ffmpeg` skip when the tool is missing. The AppKit layer (Wheel, monitor, menu) is checked by hand in Finder.
