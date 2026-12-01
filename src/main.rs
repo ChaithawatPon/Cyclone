@@ -125,7 +125,11 @@ fn main() {
         let now = access::is_trusted();
         match access::change(was_trusted.replace(now), now) {
             access::Change::None => return,
-            access::Change::Granted => *timer_monitor.borrow_mut() = Some(make_monitor()),
+            access::Change::Granted => {
+                // Drop the old monitor first so one event is never handled twice.
+                timer_monitor.borrow_mut().take();
+                *timer_monitor.borrow_mut() = Some(make_monitor());
+            }
             access::Change::Revoked => {}
         }
         status.setTitle(&objc2_foundation::NSString::from_str(access::status_line(now)));
