@@ -27,22 +27,44 @@ struct Summary {
     skipped: usize,
 }
 
-/// Check every file in `args`; a folder is searched, subfolders included. Hidden files and unsupported types
-/// are skipped and counted, never reported as damaged. Symbolic links are not followed.
+/// Check every file in `args`; a folder is searched, subfolders included. Hidden files and folders, symbolic links
+/// and unsupported types are skipped and counted, never reported as damaged. A path that cannot be read is damaged.
 fn check_paths(args: &[String], mut report: impl FnMut(&str)) -> Summary {
     let mut summary = Summary { checked: 0, damaged: 0, skipped: 0 };
     let mut pending: Vec<std::path::PathBuf> = args.iter().map(std::path::PathBuf::from).collect();
     pending.reverse();
     while let Some(path) = pending.pop() {
-        let meta = std::fs::symlink_metadata(&path);
-        if meta.as_ref().is_ok_and(|m| m.is_dir()) {
-            let mut inside: Vec<_> = std::fs::read_dir(&path).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-            inside.sort();
-            pending.extend(inside.into_iter().rev());
+        let hidden = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                // A path Pon typed that does not exist is an error, not something to skip.
+                summary.checked += 1;
+                summary.damaged += 1;
+                report(&format!("BAD   {}: cannot read it: {e}", path.display()));
+                continue;
+            }
+        };
+        if hidden || meta.file_type().is_symlink() {
+            summary.skipped += 1;
             continue;
         }
-        let hidden = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
-        let Some(kind) = Kind::from_path(&path).filter(|_| !hidden) else {
+        if meta.is_dir() {
+            match std::fs::read_dir(&path) {
+                Ok(rd) => {
+                    let mut inside: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+                    inside.sort();
+                    pending.extend(inside.into_iter().rev());
+                }
+                Err(e) => {
+                    summary.checked += 1;
+                    summary.damaged += 1;
+                    report(&format!("BAD   {}: cannot read the folder: {e}", path.display()));
+                }
+            }
+            continue;
+        }
+        let Some(kind) = Kind::from_path(&path) else {
             summary.skipped += 1;
             continue;
         };
@@ -96,7 +118,7 @@ pub fn run(args: &[String], tools: Tools) -> i32 {
             i32::from(summary.damaged > 0)
         }
         other => {
-            eprintln!("usage:\n  cyclone targets <file>...\n  cyclone convert <ext> <file>...\n  cyclone check <file>...");
+            eprintln!("usage:\n  cyclone targets <file>...\n  cyclone convert <ext> <file>...\n  cyclone check <file-or-folder>...");
             // `help` asked for the usage, so it is not an error.
             if other == Some("help") { 0 } else { 2 }
         }
@@ -133,11 +155,17 @@ mod tests {
         std::fs::write(d.join("sub").join("bad.pdf"), b"not a pdf").unwrap();
         std::fs::write(d.join("notes.xyz"), b"unsupported").unwrap();
         std::fs::write(d.join(".hidden.txt"), b"hidden").unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".git").join("inside.txt"), b"in a hidden folder").unwrap();
+        std::os::unix::fs::symlink(d.join("good.txt"), d.join("link.txt")).unwrap();
         let mut lines = Vec::new();
         let summary = check_paths(&[d.to_string_lossy().into_owned()], |l| lines.push(l.to_string()));
-        assert_eq!(summary, Summary { checked: 2, damaged: 1, skipped: 2 });
+        assert_eq!(summary, Summary { checked: 2, damaged: 1, skipped: 4 }); // .xyz, .hidden.txt, .git, link.txt
         assert!(lines.iter().any(|l| l.starts_with("BAD") && l.contains("bad.pdf")));
         assert!(lines.iter().any(|l| l.starts_with("ok") && l.contains("good.txt")));
+        // A path that does not exist is an error, not a skip.
+        let missing = d.join("no-such-folder");
+        assert_eq!(check_paths(&[missing.to_string_lossy().into_owned()], |_| {}), Summary { checked: 1, damaged: 1, skipped: 0 });
         // The command exits 1 when anything is damaged and 0 for a clean folder.
         std::fs::remove_file(d.join("sub").join("bad.pdf")).unwrap();
         assert_eq!(run(&args(&["check", &d.to_string_lossy()]), Tools::default()), 0);
