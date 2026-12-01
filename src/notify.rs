@@ -24,6 +24,11 @@ pub fn failure_text(file: &Path, target: Kind, error: &str) -> String {
     }
 }
 
+/// Body for a new file that failed the damage check. The file is kept so Pon can still look at it.
+pub fn damaged_text(file: &Path, target: Kind, problem: &str) -> String {
+    failure_text(file, target, &format!("the new file may be damaged ({problem})"))
+}
+
 /// Show a notification. Failure to show it is ignored; the error is on stderr too.
 pub fn show(title: &str, body: &str) {
     let _ = Command::new("/usr/bin/osascript").arg("-e").arg(script(title, body)).output();
@@ -43,6 +48,12 @@ mod tests {
     fn failure_text_names_file_target_and_error() {
         let t = failure_text(Path::new("/a/b/report.docx"), Kind::Pdf, "boom");
         assert_eq!(t, "report.docx to PDF: boom");
+    }
+
+    #[test]
+    fn damaged_text_says_may_be_damaged_and_names_the_problem() {
+        let t = damaged_text(Path::new("/a/report.pdf"), Kind::Docx, "not a valid zip file");
+        assert_eq!(t, "report.pdf to DOCX: the new file may be damaged (not a valid zip file)");
     }
 
     #[test]
