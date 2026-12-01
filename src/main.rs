@@ -1,6 +1,7 @@
 //! Cyclone: hold Shift while dragging a file in Finder, drop it on a wheel slice to convert it.
 
 mod access;
+mod cli;
 mod convert;
 mod data;
 mod formats;
@@ -26,6 +27,10 @@ use objc2_foundation::{NSTimer, ns_string};
 const TRUST_POLL_SECS: f64 = 2.0;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if cli::is_command(&args) {
+        std::process::exit(cli::run(&args, Tools::detect()));
+    }
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -83,8 +88,10 @@ fn main() {
         move |event| match event {
             DragEvent::Start { point, files } => {
                 // No slices (a needed tool is missing) shows nothing, and Drop picks nothing.
-                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(tools));
-                if let Some(targets) = targets.filter(|t| !t.is_empty()) {
+                // Only slices that fit every dragged file, so a multi-file drop converts them all.
+                let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
+                let targets = formats::common_targets(&kinds, tools);
+                if !targets.is_empty() {
                     wheel.show(point, &targets);
                 }
             }

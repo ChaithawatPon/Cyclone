@@ -200,6 +200,18 @@ impl Kind {
     }
 }
 
+/// Slices that fit every dragged file, in the order of the first file's slices. A multi-file drop shows only
+/// these, so each file converts. Empty when there are no files or nothing is shared.
+pub fn common_targets(kinds: &[Kind], tools: Tools) -> Vec<Kind> {
+    let Some((first, rest)) = kinds.split_first() else { return Vec::new() };
+    let mut out = first.targets(tools);
+    for k in rest {
+        let other = k.targets(tools);
+        out.retain(|t| other.contains(t));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +318,15 @@ mod tests {
         assert!(!Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
         assert!(Kind::Md.targets(EVERYTHING).contains(&Kind::Pdf));
         assert!(Kind::Mp4.targets(Tools { ffmpeg: true, ..Tools::default() }).contains(&Kind::Mp3));
+    }
+
+    #[test]
+    fn multi_file_drop_offers_only_shared_slices() {
+        let t = Tools::default();
+        assert_eq!(common_targets(&[Kind::Png, Kind::Png], t), vec![Kind::Jpeg, Kind::Pdf]);
+        assert_eq!(common_targets(&[Kind::Png, Kind::Jpeg], t), vec![Kind::Pdf]);
+        assert_eq!(common_targets(&[Kind::Txt, Kind::Docx], t), vec![Kind::Rtf, Kind::Html]);
+        assert!(common_targets(&[Kind::Png, Kind::Csv], t).is_empty());
+        assert!(common_targets(&[], t).is_empty());
     }
 }
