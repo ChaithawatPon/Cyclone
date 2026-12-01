@@ -166,6 +166,7 @@ impl Kind {
             Kind::Jpeg => vec![Kind::Png, Kind::Pdf],
             Kind::Docx => vec![Kind::Pdf, Kind::Rtf, Kind::Txt, Kind::Html],
             Kind::Xlsx | Kind::Pptx => vec![Kind::Pdf],
+            Kind::Pdf => vec![Kind::Txt],
             Kind::Txt => vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf],
             Kind::Rtf => vec![Kind::Txt, Kind::Html, Kind::Docx, Kind::Pdf],
             Kind::Html => vec![Kind::Txt, Kind::Rtf, Kind::Docx, Kind::Pdf],
@@ -275,7 +276,7 @@ mod tests {
     #[test]
     fn documents_only_offer_pdf_without_optional_tools() {
         assert_eq!(Kind::Pptx.targets(Tools::default()), vec![Kind::Pdf]);
-        assert!(Kind::Pdf.targets(Tools::default()).is_empty());
+        assert_eq!(Kind::Pdf.targets(Tools::default()), vec![Kind::Txt]);
     }
 
     #[test]
@@ -290,7 +291,7 @@ mod tests {
 
     #[test]
     fn slices_appear_when_their_tool_is_found() {
-        assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Docx]);
+        assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Txt, Kind::Docx]);
         assert_eq!(Kind::Xlsx.targets(EVERYTHING), vec![Kind::Pdf, Kind::Csv]);
         assert_eq!(Kind::Wav.targets(Tools { ffmpeg: true, ..Tools::default() }), vec![Kind::Mp3, Kind::M4a]);
         assert!(Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));

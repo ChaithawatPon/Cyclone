@@ -28,7 +28,7 @@ _Avoid_: Summon, trigger
 A Source file in PNG or JPEG.
 
 **Document**:
-A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file with no slices.
+A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file too: its slice is TXT, and DOCX when LibreOffice is installed.
 _Avoid_: Office file
 
 **Optional tool**:
