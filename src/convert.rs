@@ -342,6 +342,9 @@ mod tests {
         if tool_tests_skip(tools.libreoffice && tools.ffmpeg, "LibreOffice or ffmpeg") {
             return;
         }
+        if !tools.pandoc {
+            eprintln!("skipped: pandoc is not installed, so Markdown pairs are not checked in the matrix");
+        }
         let d = temp_dir("matrix");
         let ok = |r: Result<PathBuf, String>| r.expect("sample");
         let txt = d.join("s.txt");
@@ -355,9 +358,9 @@ mod tests {
             .unwrap();
         assert!(made.status.success(), "ffmpeg png sample failed");
         let csv = d.join("s.csv");
-        std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+        std::fs::write(&csv, format!("name,value\n{SENTINEL},2\n")).unwrap();
         let json = d.join("s.json");
-        std::fs::write(&json, "[{\"a\": \"1\"}]").unwrap();
+        std::fs::write(&json, format!("[{{\"a\": \"{SENTINEL}\"}}]")).unwrap();
         let docx = ok(convert(&txt, Kind::Docx, tools));
         let wav = d.join("s.wav");
         let mp4 = d.join("s.mp4");
@@ -369,7 +372,7 @@ mod tests {
             let r = Command::new(&ffmpeg).args(args).arg(out).output().unwrap();
             assert!(r.status.success(), "ffmpeg sample failed");
         }
-        let samples = vec![
+        let mut samples = vec![
             png.clone(),
             ok(convert(&png, Kind::Jpeg, tools)),
             txt.clone(),
@@ -387,6 +390,11 @@ mod tests {
             mp4.clone(),
             ok(convert(&mp4, Kind::Mov, tools)),
         ];
+        if tools.pandoc {
+            let md = d.join("s.md");
+            std::fs::write(&md, format!("# Title\n\n{SENTINEL}\n")).unwrap();
+            samples.push(md);
+        }
         let mut failures = Vec::new();
         let mut count = 0;
         for src in samples {
@@ -409,6 +417,9 @@ mod tests {
                 if let Err(e) = verify::verify(&out, target) {
                     failures.push(format!("{label}: damaged: {e}"));
                     continue;
+                }
+                if let Err(e) = verify::same_as_source(&src, from, &out, target) {
+                    failures.push(format!("{label}: {e}"));
                 }
                 // The words must survive, and exactly once: the LibreOffice PDF import once doubled them.
                 if let (Ok(a), Ok(b)) = (verify::readback(&src, from), verify::readback(&out, target)) {
@@ -508,7 +519,12 @@ mod tests {
                         assert!(bytes.starts_with(b"%PDF"), "{name}: not a PDF");
                         assert!(crate::pdftext::text(&out).unwrap().contains("hello slide"), "{name}: PDF lost the slide text");
                     }
-                    _ => assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label()),
+                    _ => {
+                        assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label());
+                        verify::verify(&out, target).unwrap_or_else(|e| panic!("{name} -> {}: damaged: {e}", target.label()));
+                        let text = verify::readback(&out, target).unwrap();
+                        assert_eq!(text.matches("hello slide").count(), 1, "{name} -> {}: slide text not kept exactly once", target.label());
+                    }
                 }
             }
         }
