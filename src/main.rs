@@ -92,7 +92,7 @@ fn main() {
                 let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
                 let targets = formats::common_targets(&kinds, tools);
                 if !targets.is_empty() {
-                    wheel.show(point, &targets);
+                    wheel.show(point, &targets, &wheel::title_for(&files));
                 }
             }
             DragEvent::Move { point } => {
