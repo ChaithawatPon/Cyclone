@@ -321,6 +321,75 @@ mod tests {
         assert!(docx.exists() && pdf.exists());
     }
 
+    /// Every pair the Wheel can offer, run on real files. Needs LibreOffice and ffmpeg; pandoc pairs run only if installed.
+    /// PPTX and ODP sources are not covered (no easy way to make a sample).
+    #[test]
+    fn every_offered_pair_converts_real_files() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice && tools.ffmpeg, "LibreOffice or ffmpeg") {
+            return;
+        }
+        let d = temp_dir("matrix");
+        let ok = |r: Result<PathBuf, String>| r.expect("sample");
+        let txt = d.join("s.txt");
+        std::fs::write(&txt, "hello cyclone").unwrap();
+        // A real 64x64 image: the hand-written 1x1 PNG gives a JPEG that sips cannot read back.
+        let png = d.join("s.png");
+        let made = Command::new(Tools::find("ffmpeg").unwrap())
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64:r=1", "-frames:v", "1"])
+            .arg(&png)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "ffmpeg png sample failed");
+        let csv = d.join("s.csv");
+        std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+        let json = d.join("s.json");
+        std::fs::write(&json, "[{\"a\": \"1\"}]").unwrap();
+        let docx = ok(convert(&txt, Kind::Docx, tools));
+        let wav = d.join("s.wav");
+        let mp4 = d.join("s.mp4");
+        let ffmpeg = Tools::find("ffmpeg").unwrap();
+        for (args, out) in [
+            (vec!["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1"], &wav),
+            (vec!["-f", "lavfi", "-i", "testsrc=d=1:s=64x64:r=10", "-f", "lavfi", "-i", "anullsrc", "-shortest"], &mp4),
+        ] {
+            let r = Command::new(&ffmpeg).args(args).arg(out).output().unwrap();
+            assert!(r.status.success(), "ffmpeg sample failed");
+        }
+        let samples = vec![
+            png.clone(),
+            ok(convert(&png, Kind::Jpeg, tools)),
+            txt.clone(),
+            ok(convert(&txt, Kind::Rtf, tools)),
+            ok(convert(&txt, Kind::Html, tools)),
+            docx.clone(),
+            ok(convert(&txt, Kind::Pdf, tools)),
+            ok(convert(&docx, Kind::Odt, tools)),
+            ok(convert(&csv, Kind::Xlsx, tools)),
+            csv,
+            json,
+            wav.clone(),
+            ok(convert(&wav, Kind::Mp3, tools)),
+            ok(convert(&wav, Kind::M4a, tools)),
+            mp4.clone(),
+            ok(convert(&mp4, Kind::Mov, tools)),
+        ];
+        let mut failures = Vec::new();
+        let mut count = 0;
+        for src in samples {
+            let from = Kind::from_path(&src).unwrap();
+            for target in from.targets(tools) {
+                count += 1;
+                match convert(&src, target, tools) {
+                    Ok(out) if std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) => {}
+                    other => failures.push(format!("{} ({}) -> {}: {:?}", from.label(), src.display(), target.label(), other)),
+                }
+            }
+        }
+        eprintln!("matrix: {count} conversions, {} failed", failures.len());
+        assert!(failures.is_empty(), "failed pairs:\n{}", failures.join("\n"));
+    }
+
     #[test]
     fn rejects_unsupported_pair() {
         assert!(convert(Path::new("a.pdf"), Kind::Png, Tools::default()).is_err());
