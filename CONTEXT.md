@@ -16,7 +16,7 @@ It started as a Swift/AppKit app called DragDrop. The old code is kept in `legac
 
 ## Scope of v1
 
-Images (PNG, JPEG, HEIC, GIF) convert to each other through `/usr/bin/sips`. Documents (DOCX, XLSX, PPTX) convert to PDF through the `office2pdf` crate. A PDF has no slices. A file's own format is never shown as a slice.
+Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Documents (DOCX, XLSX, PPTX) convert to PDF through the `office2pdf` crate. A PDF has no slices. A file's own format is never shown as a slice.
 
 Out of scope: TIFF, BMP, ODT, ODS, ODP, PDF to DOCX, shrinking or compressing files, Intel Macs, notarization, the App Store.
 
@@ -24,7 +24,8 @@ Out of scope: TIFF, BMP, ODT, ODS, ODP, PDF to DOCX, shrinking or compressing fi
 
 - Full Rust rewrite, Apple Silicon only (`aarch64-apple-darwin`), macOS 13 or newer.
 - AppKit is reached through the `objc2`, `objc2-app-kit` and `objc2-foundation` crates, plus `block2` for event callbacks.
-- Images use `sips`, not a Rust image crate, because the `image` crates cannot read HEIC.
+- Images use `sips`, not a Rust image crate, so there is no extra dependency.
+- GIF and HEIC were removed (Pon does not use them). The Wheel shows at most 8 slices; see issue #13 for the wider plan.
 - LibreOffice is not used and not bundled. `office2pdf` replaced it because LibreOffice is about 808 MB and the Mac has little free disk.
 - `office2pdf` is built with `default-features = false`, so it uses system fonts instead of bundled ones.
 - The repo is private: `ChaithawatPon/Cyclone`. Issues live there. The local folder is `~/work/active/cyclone`.

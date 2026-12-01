@@ -25,7 +25,7 @@ Holding Shift while dragging a Source file in Finder. It is the only way to open
 _Avoid_: Summon, trigger
 
 **Image**:
-A Source file in PNG, JPEG, HEIC or GIF.
+A Source file in PNG or JPEG.
 
 **Document**:
 A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file with no slices.

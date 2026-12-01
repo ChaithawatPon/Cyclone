@@ -7,7 +7,7 @@ mod wheel;
 
 use std::rc::Rc;
 
-use formats::Kind;
+use formats::{Kind, Tools};
 use monitor::DragEvent;
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar};
@@ -53,8 +53,9 @@ fn main() {
         move |event| match event {
             DragEvent::Start { point, files } => {
                 // A PDF has no slices; then nothing is shown and Drop picks nothing.
-                if let Some(kind) = files.first().and_then(|f| Kind::from_path(f)).filter(|k| !k.targets().is_empty()) {
-                    wheel.show(point, kind.targets());
+                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(Tools::default()));
+                if let Some(targets) = targets.filter(|t| !t.is_empty()) {
+                    wheel.show(point, &targets);
                 }
             }
             DragEvent::Move { point } => {
@@ -69,7 +70,7 @@ fn main() {
                     // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.
                     std::thread::spawn(move || {
                         for file in files {
-                            if !Kind::from_path(&file).is_some_and(|k| k.targets().contains(&target)) {
+                            if !Kind::from_path(&file).is_some_and(|k| k.targets(Tools::default()).contains(&target)) {
                                 continue;
                             }
                             match convert::convert(&file, target) {
