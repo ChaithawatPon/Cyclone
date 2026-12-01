@@ -6,6 +6,7 @@ mod data;
 mod formats;
 mod monitor;
 mod notify;
+mod pdftext;
 mod tools;
 mod wheel;
 
@@ -81,7 +82,7 @@ fn main() {
         let wheel = wheel.clone();
         move |event| match event {
             DragEvent::Start { point, files } => {
-                // A PDF has no slices; then nothing is shown and Drop picks nothing.
+                // A kind with no slices (nothing here yet) shows nothing and Drop picks nothing.
                 let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(tools));
                 if let Some(targets) = targets.filter(|t| !t.is_empty()) {
                     wheel.show(point, &targets);

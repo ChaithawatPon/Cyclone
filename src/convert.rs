@@ -20,6 +20,10 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
         Backend::Pandoc => run_pandoc(src, target, &out)?,
         Backend::LibreOffice => run_libreoffice(src, from, target, &out)?,
         Backend::Ffmpeg => run_ffmpeg(src, from, target, &out)?,
+        Backend::PdfText => {
+            let text = crate::pdftext::text(src)?;
+            std::fs::write(&out, text).map_err(|e| format!("cannot write file: {e}"))?;
+        }
         Backend::TextToPdf => via_docx(&out, |tmp| run_textutil(src, Kind::Docx, tmp))?,
         Backend::MarkdownToPdf => via_docx(&out, |tmp| run_pandoc(src, Kind::Docx, tmp))?,
         Backend::Data => {
@@ -41,6 +45,7 @@ enum Backend {
     TextToPdf,
     MarkdownToPdf,
     Data,
+    PdfText,
 }
 
 /// Which program does this conversion. Only called for pairs `targets()` allows.
@@ -49,6 +54,7 @@ fn backend(from: Kind, target: Kind) -> Backend {
     match (from, target) {
         (Png | Jpeg, _) => Backend::Sips,
         (Csv, Json) | (Json, Csv) => Backend::Data,
+        (Pdf, Txt) => Backend::PdfText,
         (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Docx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
         (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
         (Md, Pdf) => Backend::MarkdownToPdf,
@@ -61,7 +67,10 @@ fn backend(from: Kind, target: Kind) -> Backend {
 
 /// Make a temporary DOCX with `make`, print it to `out` with office2pdf, always remove the temp file.
 fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join(format!("cyclone-{}.docx", std::process::id()));
+    // A counter in the name: two conversions at once must not share one temp file.
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("cyclone-{}-{n}.docx", std::process::id()));
     let result = make(&tmp).and_then(|_| run_office(&tmp, out));
     let _ = std::fs::remove_file(&tmp);
     result
@@ -392,6 +401,26 @@ mod tests {
         }
         eprintln!("matrix: {count} conversions, {} failed", failures.len());
         assert!(failures.is_empty(), "failed pairs:\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn pdf_to_txt_keeps_the_words_without_any_optional_tool() {
+        let d = temp_dir("pdftxt");
+        let src = d.join("a.txt");
+        std::fs::write(&src, "hello pdfkit world").unwrap();
+        let pdf = convert(&src, Kind::Pdf, Tools::default()).unwrap();
+        let txt = convert(&pdf, Kind::Txt, Tools::default()).unwrap();
+        let got = std::fs::read_to_string(txt).unwrap();
+        assert!(got.contains("hello pdfkit world"), "got {got:?}");
+    }
+
+    #[test]
+    fn pdf_without_text_is_an_error_and_leaves_no_file() {
+        let d = temp_dir("pdfscan");
+        let bad = d.join("scan.pdf");
+        std::fs::write(&bad, b"not a pdf").unwrap();
+        assert!(convert(&bad, Kind::Txt, Tools::default()).is_err());
+        assert!(!d.join("scan.txt").exists());
     }
 
     #[test]
