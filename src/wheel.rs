@@ -91,10 +91,9 @@ impl WheelView {
     }
 }
 
-/// Stable per-kind colour, hue taken from the label text.
+/// Fixed per-kind colour.
 fn color(kind: Kind, alpha: f64) -> Retained<NSColor> {
-    let hue = kind.label().bytes().map(u32::from).sum::<u32>() % 360;
-    NSColor::colorWithHue_saturation_brightness_alpha(hue as f64 / 360.0, 0.6, 0.85, alpha)
+    NSColor::colorWithHue_saturation_brightness_alpha(kind.hue() as f64 / 360.0, 0.6, 0.85, alpha)
 }
 
 fn draw_label(text: &str, center: NSPoint) {
