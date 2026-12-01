@@ -4,6 +4,7 @@ mod convert;
 mod data;
 mod formats;
 mod monitor;
+mod notify;
 mod tools;
 mod wheel;
 
@@ -90,7 +91,10 @@ fn main() {
                             }
                             match convert::convert(&file, target, tools) {
                                 Ok(out) => eprintln!("converted: {}", out.display()),
-                                Err(e) => eprintln!("convert failed for {}: {e}", file.display()),
+                                Err(e) => {
+                                    eprintln!("convert failed for {}: {e}", file.display());
+                                    notify::show("Cyclone: conversion failed", &notify::failure_text(&file, target, &e));
+                                }
                             }
                         }
                     });
