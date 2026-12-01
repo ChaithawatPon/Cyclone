@@ -1,5 +1,4 @@
 target/
-legacy-swift/build/
 .DS_Store
 .remember/
 build/

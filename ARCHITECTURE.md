@@ -30,7 +30,6 @@ Finder drag + Shift
 - `src/wheel.rs`: `Wheel` is a borderless, non-activating `NSPanel` with a custom `NSView`. `show(center, targets)`, `hover(point) -> Option<Kind>`, `hide()`. `slice_at` is pure geometry with unit tests. Slice 0 is at 12 o'clock and slices run clockwise. The panel ignores the mouse; the caller passes the cursor point in.
 - `examples/wheel.rs`: manual check that shows the Wheel for four seconds.
 - `scripts/build-app.sh`: release build, copies the binary into `build/Cyclone.app`, writes `Info.plist` with `LSUIElement`, ad-hoc `codesign`.
-- `legacy-swift/`: the old Swift app, reference only.
 
 ## Events
 

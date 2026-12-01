@@ -6,7 +6,7 @@ Read this first. It says what the project is, what it must do, and what is decid
 
 Cyclone is a macOS menu-bar app written in Rust. While you drag a file in Finder, holding Shift opens a radial Wheel under the cursor. Dropping the file on a slice converts it. The new file is saved next to the original, and the original is never changed.
 
-It started as a Swift/AppKit app called DragDrop. The old code is kept in `legacy-swift/` as a reference until the Rust app matches it, then it is deleted.
+It started as a Swift/AppKit app called DragDrop. The Swift code was removed once the Rust app matched it; it stays in git history.
 
 ## Goals
 
