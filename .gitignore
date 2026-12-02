@@ -2,3 +2,5 @@ target/
 .DS_Store
 .remember/
 build/
+# Claude Code worktrees (git worktree add .claude/worktrees/<name>)
+.claude/worktrees/
