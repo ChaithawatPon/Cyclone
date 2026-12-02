@@ -4,15 +4,81 @@ use crate::data;
 use crate::formats::Kind;
 use crate::tools::Tools;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+const TOOL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// A name no other call in any process shares: pid plus a counter.
+fn unique(prefix: &str) -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    format!("{prefix}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Run `cmd` and wait at most `limit`; on timeout kill it and say so. Stderr is collected for the error text.
+fn run_limited(mut cmd: Command, name: &str, limit: Duration) -> Result<(), String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {name}: {e}"))?;
+    let mut pipe = child.stderr.take();
+    // Read on a thread so a chatty child cannot fill the pipe and stall.
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(p) = pipe.as_mut() {
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(p, &mut bytes);
+            text = String::from_utf8_lossy(&bytes).trim().to_string();
+        }
+        text
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(format!("{name} timed out after {} seconds", limit.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(format!("cannot wait for {name}: {e}")),
+        }
+    };
+    let stderr = reader.join().unwrap_or_default();
+    if status.success() { Ok(()) } else { Err(format!("{name} failed: {stderr}")) }
+}
+
+/// `<stem>.<ext>`. Appends: `with_extension` would cut a dotted stem like `v1.2`.
+fn name_with_ext(stem: &std::ffi::OsStr, ext: &str) -> std::ffi::OsString {
+    let mut name = stem.to_os_string();
+    name.push(".");
+    name.push(ext);
+    name
+}
 
 /// Convert `src` to `target`. Returns the path of the new file.
 pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String> {
+    // A relative name starting with `-` would be read as a flag by the backends.
+    let dashed;
+    let src = if src.is_relative() && src.to_string_lossy().starts_with('-') {
+        dashed = Path::new(".").join(src);
+        dashed.as_path()
+    } else {
+        src
+    };
     let from = Kind::from_path(src).ok_or("unsupported file type")?;
     if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
     let out = free_path(src, target);
+    let is_lo = matches!(backend(from, target), Backend::LibreOffice);
+    let done = (|| -> Result<(), String> {
     match backend(from, target) {
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
         Backend::Textutil => run_textutil(src, target, &out)?,
@@ -37,6 +103,15 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
             let converted = if from == Kind::Csv { data::csv_to_json(&text)? } else { data::json_to_csv(&text)? };
             std::fs::write(&out, converted).map_err(|e| format!("cannot write file: {e}"))?;
         }
+    }
+    Ok(())
+    })();
+    if let Err(e) = done {
+        // free_path chose `out`, so it is ours to remove. LibreOffice cleans up itself: its `out` may be a file that appeared late.
+        if !is_lo {
+            let _ = std::fs::remove_file(&out);
+        }
+        return Err(e);
     }
     Ok(out)
 }
@@ -129,18 +204,18 @@ fn run_pandoc(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
         Kind::Html => cmd.args(["-s", "--metadata"]).arg(format!("pagetitle={}", src.file_stem().unwrap_or_default().to_string_lossy())),
         _ => &mut cmd,
     };
-    finish(cmd.output(), "pandoc")
+    run_limited(cmd, "pandoc", TOOL_TIMEOUT)
 }
 
 fn run_ffmpeg(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
     let ffmpeg = Tools::find("ffmpeg").ok_or("ffmpeg not found")?;
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-n", "-i"]).arg(src);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i"]).arg(src);
     if from.is_video() && !target.is_video() {
         cmd.arg("-vn"); // video to audio: drop the picture
     }
     cmd.arg(out);
-    finish(cmd.output(), "ffmpeg")
+    run_limited(cmd, "ffmpeg", FFMPEG_TIMEOUT)
 }
 
 /// LibreOffice writes `<stem>.<ext>` into an empty temp folder, then the file is moved to `out`.
@@ -149,8 +224,7 @@ fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     // One run at a time: two runs share the profile folder, and a shared output folder would be wiped by the first to finish.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("cyclone-lo-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = std::env::temp_dir().join(unique("cyclone-lo"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make temp folder: {e}"))?;
     let format = match target {
         Kind::Docx => "docx:MS Word 2007 XML",
@@ -158,17 +232,35 @@ fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     };
     let mut cmd = Command::new(soffice);
     // Own profile folder so a LibreOffice window Pon already has open does not block the run.
-    cmd.arg("-env:UserInstallation=file:///tmp/cyclone-lo-profile").arg("--headless");
+    let profile = dir.join("profile");
+    cmd.arg(format!("-env:UserInstallation=file://{}", profile.display())).arg("--headless");
+    let ext = src.extension().map(|e| e.to_ascii_lowercase());
     // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
-    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+    if ext.as_deref().is_some_and(|e| e == "pdf") {
         cmd.arg("--infilter=impress_pdf_import");
+    } else if ext.as_deref().is_some_and(|e| e == "csv") {
+        cmd.arg("--infilter=CSV:44,34,76,1"); // UTF-8, so BOM-less Thai text is not read as Latin-1
     }
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
-    let ran = finish(cmd.output(), "LibreOffice");
-    let made = dir.join(src.file_stem().unwrap_or_default()).with_extension(target.extension());
-    let moved = ran.and_then(|_| std::fs::copy(&made, out).map(|_| ()).map_err(|e| format!("LibreOffice made no file: {e}")));
+    let ran = run_limited(cmd, "LibreOffice", TOOL_TIMEOUT);
+    let made = dir.join(name_with_ext(src.file_stem().unwrap_or_default(), target.extension()));
+    let moved = ran.and_then(|_| copy_new(&made, out));
     let _ = std::fs::remove_dir_all(&dir);
     moved
+}
+
+/// Copy `from` to `to`, refusing to overwrite. Removes `to` again if the copy fails halfway.
+fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
+    let mut input = std::fs::File::open(from).map_err(|e| format!("LibreOffice made no file: {e}"))?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+    std::io::copy(&mut input, &mut output).map(|_| ()).map_err(|e| {
+        let _ = std::fs::remove_file(to);
+        format!("cannot write file: {e}")
+    })
 }
 
 /// Turn a finished process into Ok or an error that includes what it printed.
@@ -333,6 +425,46 @@ mod tests {
         assert!(out.exists() && src.exists());
     }
 
+    #[test]
+    fn pdf_to_docx_with_libreoffice() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("lo");
+        let txt = d.join("a.txt");
+        std::fs::write(&txt, "hello libreoffice").unwrap();
+        let pdf = convert(&txt, Kind::Pdf, tools).unwrap();
+        let docx = convert(&pdf, Kind::Docx, tools).unwrap();
+        assert!(docx.exists() && pdf.exists());
+        let xml = Command::new("/usr/bin/unzip").args(["-p"]).arg(&docx).arg("word/document.xml").output().unwrap();
+        assert!(String::from_utf8_lossy(&xml.stdout).contains("hello libreoffice"), "docx lost the text");
+    }
+
+    #[test]
+    fn copy_new_refuses_to_overwrite() {
+        let d = temp_dir("copynew");
+        let (a, b) = (d.join("a"), d.join("b"));
+        std::fs::write(&a, "new").unwrap();
+        std::fs::write(&b, "user data").unwrap();
+        assert!(copy_new(&a, &b).is_err());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "user data");
+        let c = d.join("c");
+        copy_new(&a, &c).unwrap();
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "new");
+    }
+
+    #[test]
+    fn leading_dash_name_is_not_a_flag() {
+        // Relative on purpose; the file lands in the cwd (the repo root under cargo test) and is removed.
+        let (src, out) = (Path::new("-x.png"), Path::new("./-x.jpg"));
+        std::fs::write(src, TINY_PNG).unwrap();
+        let result = convert(src, Kind::Jpeg, Tools::default());
+        let _ = std::fs::remove_file(src);
+        let _ = std::fs::remove_file(out);
+        assert_eq!(result.unwrap(), out);
+    }
+
     /// ASCII on purpose: Thai through a LibreOffice-made PDF is a known PDFKit limit.
     const SENTINEL: &str = "cyclone-check-42";
 
@@ -363,6 +495,8 @@ mod tests {
         std::fs::write(&csv, format!("name,value\n{SENTINEL},2\n")).unwrap();
         let json = d.join("s.json");
         std::fs::write(&json, format!("[{{\"a\": \"{SENTINEL}\"}}]")).unwrap();
+        let md = d.join("s.md");
+        std::fs::write(&md, "# Title\n\nhello\n").unwrap();
         let docx = ok(convert(&txt, Kind::Docx, tools));
         let wav = d.join("s.wav");
         let mp4 = d.join("s.mp4");
@@ -378,6 +512,7 @@ mod tests {
             png.clone(),
             ok(convert(&png, Kind::Jpeg, tools)),
             txt.clone(),
+            md,
             ok(convert(&txt, Kind::Rtf, tools)),
             ok(convert(&txt, Kind::Html, tools)),
             docx.clone(),
@@ -597,6 +732,80 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn name_builder_keeps_dotted_stem() {
+        use std::ffi::OsStr;
+        assert_eq!(name_with_ext(OsStr::new("report v1.2"), "pdf"), OsStr::new("report v1.2.pdf"));
+        assert_eq!(name_with_ext(OsStr::new("ทดสอบ รายงาน v1.2"), "docx"), OsStr::new("ทดสอบ รายงาน v1.2.docx"));
+        let d = temp_dir("dotted");
+        let src = d.join("a v1.2.png");
+        assert_eq!(free_path(&src, Kind::Jpeg), d.join("a v1.2.jpg"));
+    }
+
+    #[test]
+    fn unique_names_differ() {
+        assert_ne!(unique("x"), unique("x"));
+    }
+
+    #[test]
+    fn timeout_kills_a_hung_program() {
+        let started = Instant::now();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let err = run_limited(cmd, "sleep", Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn limited_run_reports_failure_and_success() {
+        assert!(run_limited(Command::new("true"), "true", Duration::from_secs(5)).is_ok());
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo boom >&2; exit 3"]);
+        assert!(run_limited(cmd, "sh", Duration::from_secs(5)).unwrap_err().contains("boom"));
+    }
+
+    #[test]
+    fn failed_backend_leaves_no_partial_file() {
+        let d = temp_dir("partial");
+        let src = d.join("bad.png");
+        std::fs::write(&src, b"not a png").unwrap();
+        assert!(convert(&src, Kind::Jpeg, Tools::default()).is_err());
+        assert!(!d.join("bad.jpg").exists());
+    }
+
+    #[test]
+    fn thai_dotted_names_convert_per_backend() {
+        let tools = Tools::detect();
+        let d = temp_dir("thai");
+        let stem = "ทดสอบ รายงาน v1.2";
+        let md = d.join(format!("{stem}.md"));
+        std::fs::write(&md, "# หัวข้อ\n\nสวัสดี\n").unwrap();
+        let png = d.join(format!("{stem}.png"));
+        std::fs::write(&png, TINY_PNG).unwrap();
+        assert_eq!(convert(&png, Kind::Jpeg, tools).unwrap(), d.join(format!("{stem}.jpg")));
+        if !tool_tests_skip(tools.pandoc, "pandoc") {
+            assert_eq!(convert(&md, Kind::Html, tools).unwrap(), d.join(format!("{stem}.html")));
+        }
+        if !tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            let txt = d.join(format!("{stem}.txt"));
+            std::fs::write(&txt, "hello").unwrap();
+            let docx = convert(&txt, Kind::Docx, tools).unwrap();
+            let odt = convert(&docx, Kind::Odt, tools).unwrap();
+            assert_eq!(odt, d.join(format!("{stem}.odt")));
+        }
+        if !tool_tests_skip(tools.ffmpeg, "ffmpeg") {
+            let wav = d.join(format!("{stem}.wav"));
+            let made = Command::new(Tools::find("ffmpeg").unwrap())
+                .args(["-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1"])
+                .arg(&wav)
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+            assert_eq!(convert(&wav, Kind::Mp3, tools).unwrap(), d.join(format!("{stem}.mp3")));
         }
     }
 
