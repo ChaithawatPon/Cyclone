@@ -104,6 +104,32 @@ impl Kind {
         }
     }
 
+    /// Fixed slice colour, as a hue in degrees. A table, not a hash of the label, so no two kinds
+    /// share a colour and reordering the enum never changes one.
+    pub fn hue(self) -> u32 {
+        match self {
+            Kind::Pdf => 0,
+            Kind::Pptx => 19,
+            Kind::Odp => 38,
+            Kind::Html => 57,
+            Kind::Json => 76,
+            Kind::Csv => 95,
+            Kind::Xlsx => 114,
+            Kind::M4a => 133,
+            Kind::Mp3 => 152,
+            Kind::Png => 171,
+            Kind::Jpeg => 190,
+            Kind::Docx => 209,
+            Kind::Odt => 228,
+            Kind::Rtf => 247,
+            Kind::Txt => 266,
+            Kind::Md => 285,
+            Kind::Mp4 => 304,
+            Kind::Mov => 323,
+            Kind::Wav => 342,
+        }
+    }
+
     /// Video containers: converting one to audio drops the picture.
     pub fn is_video(self) -> bool {
         matches!(self, Kind::Mp4 | Kind::Mov)
@@ -135,19 +161,22 @@ impl Kind {
     /// appears only when that tool was found.
     pub fn targets(self, tools: Tools) -> Vec<Kind> {
         let (office, pandoc, ffmpeg) = (tools.libreoffice, tools.pandoc, tools.ffmpeg);
+        // Document-to-PDF is done by LibreOffice, so the PDF slice needs it. Images use sips and always have it.
+        let pdf: &[Kind] = if office { &[Kind::Pdf] } else { &[] };
         let mut all = match self {
             Kind::Png => vec![Kind::Jpeg, Kind::Pdf],
             Kind::Jpeg => vec![Kind::Png, Kind::Pdf],
-            Kind::Docx => vec![Kind::Pdf, Kind::Rtf, Kind::Txt, Kind::Html],
-            Kind::Xlsx | Kind::Pptx => vec![Kind::Pdf],
-            Kind::Txt => vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf],
-            Kind::Rtf => vec![Kind::Txt, Kind::Html, Kind::Docx, Kind::Pdf],
-            Kind::Html => vec![Kind::Txt, Kind::Rtf, Kind::Docx, Kind::Pdf],
+            Kind::Docx => [pdf, &[Kind::Rtf, Kind::Txt, Kind::Html]].concat(),
+            Kind::Xlsx | Kind::Pptx => pdf.to_vec(),
+            Kind::Pdf => vec![Kind::Txt, Kind::Docx],
+            Kind::Txt => [&[Kind::Rtf, Kind::Html, Kind::Docx][..], pdf].concat(),
+            Kind::Rtf => [&[Kind::Txt, Kind::Html, Kind::Docx][..], pdf].concat(),
+            Kind::Html => [&[Kind::Txt, Kind::Rtf, Kind::Docx][..], pdf].concat(),
             Kind::Csv => vec![Kind::Json],
             Kind::Json => vec![Kind::Csv],
             Kind::Odt if office => vec![Kind::Pdf, Kind::Docx],
             Kind::Odp if office => vec![Kind::Pdf, Kind::Pptx],
-            Kind::Md if pandoc => vec![Kind::Docx, Kind::Html, Kind::Txt, Kind::Pdf],
+            Kind::Md if pandoc => [&[Kind::Docx, Kind::Html, Kind::Txt][..], pdf].concat(),
             Kind::Mp3 if ffmpeg => vec![Kind::M4a, Kind::Wav],
             Kind::M4a if ffmpeg => vec![Kind::Mp3, Kind::Wav],
             Kind::Wav if ffmpeg => vec![Kind::Mp3, Kind::M4a],
@@ -160,7 +189,7 @@ impl Kind {
             Kind::Docx => &[(office, Kind::Odt), (pandoc, Kind::Md)],
             Kind::Xlsx => &[(office, Kind::Csv)],
             Kind::Pptx => &[(office, Kind::Odp)],
-            Kind::Pdf => &[(office, Kind::Docx)],
+            Kind::Pdf => &[(office, Kind::Pptx)],
             Kind::Html => &[(pandoc, Kind::Md)],
             Kind::Csv => &[(office, Kind::Xlsx)],
             _ => &[],
@@ -169,6 +198,18 @@ impl Kind {
         all.truncate(MAX_SLICES);
         all
     }
+}
+
+/// Slices that fit every dragged file, in the order of the first file's slices. A multi-file drop shows only
+/// these, so each file converts. Empty when there are no files or nothing is shared.
+pub fn common_targets(kinds: &[Kind], tools: Tools) -> Vec<Kind> {
+    let Some((first, rest)) = kinds.split_first() else { return Vec::new() };
+    let mut out = first.targets(tools);
+    for k in rest {
+        let other = k.targets(tools);
+        out.retain(|t| other.contains(t));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -205,6 +246,18 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_has_its_own_colour() {
+        let hues: Vec<u32> = ALL.iter().map(|k| k.hue()).collect();
+        for (i, a) in hues.iter().enumerate() {
+            assert!(*a < 360);
+            for b in &hues[i + 1..] {
+                let d = a.abs_diff(*b);
+                assert!(d.min(360 - d) >= 15, "hues {a} and {b} too close");
+            }
+        }
+    }
+
+    #[test]
     fn gif_and_heic_are_gone() {
         assert_eq!(Kind::from_path(Path::new("a.gif")), None);
         assert_eq!(Kind::from_path(Path::new("a.heic")), None);
@@ -229,15 +282,21 @@ mod tests {
 
     #[test]
     fn text_kinds_offer_each_other_and_pdf() {
-        assert_eq!(Kind::Txt.targets(Tools::default()), vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf]);
+        assert_eq!(Kind::Txt.targets(Tools::default()), vec![Kind::Rtf, Kind::Html, Kind::Docx]);
+        let office = Tools { libreoffice: true, ..Tools::default() };
+        assert_eq!(Kind::Txt.targets(office), vec![Kind::Rtf, Kind::Html, Kind::Docx, Kind::Pdf]);
         assert_eq!(Kind::Csv.targets(Tools::default()), vec![Kind::Json]);
         assert_eq!(Kind::Json.targets(Tools::default()), vec![Kind::Csv]);
     }
 
     #[test]
-    fn documents_only_offer_pdf_without_optional_tools() {
-        assert_eq!(Kind::Pptx.targets(Tools::default()), vec![Kind::Pdf]);
-        assert!(Kind::Pdf.targets(Tools::default()).is_empty());
+    fn documents_need_libreoffice_for_pdf() {
+        let office = Tools { libreoffice: true, ..Tools::default() };
+        assert!(Kind::Pptx.targets(Tools::default()).is_empty());
+        assert_eq!(Kind::Pptx.targets(office), vec![Kind::Pdf, Kind::Odp]);
+        assert_eq!(Kind::Docx.targets(Tools::default()), vec![Kind::Rtf, Kind::Txt, Kind::Html]);
+        assert_eq!(Kind::Docx.targets(office)[0], Kind::Pdf);
+        assert_eq!(Kind::Pdf.targets(Tools::default()), vec![Kind::Txt, Kind::Docx]);
     }
 
     #[test]
@@ -252,10 +311,22 @@ mod tests {
 
     #[test]
     fn slices_appear_when_their_tool_is_found() {
-        assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Docx]);
+        assert_eq!(Kind::Pdf.targets(Tools::default()), vec![Kind::Txt, Kind::Docx]);
+        assert_eq!(Kind::Pdf.targets(Tools { libreoffice: true, ..Tools::default() }), vec![Kind::Txt, Kind::Docx, Kind::Pptx]);
         assert_eq!(Kind::Xlsx.targets(EVERYTHING), vec![Kind::Pdf, Kind::Csv]);
         assert_eq!(Kind::Wav.targets(Tools { ffmpeg: true, ..Tools::default() }), vec![Kind::Mp3, Kind::M4a]);
-        assert!(Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
+        assert!(!Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
+        assert!(Kind::Md.targets(EVERYTHING).contains(&Kind::Pdf));
         assert!(Kind::Mp4.targets(Tools { ffmpeg: true, ..Tools::default() }).contains(&Kind::Mp3));
+    }
+
+    #[test]
+    fn multi_file_drop_offers_only_shared_slices() {
+        let t = Tools::default();
+        assert_eq!(common_targets(&[Kind::Png, Kind::Png], t), vec![Kind::Jpeg, Kind::Pdf]);
+        assert_eq!(common_targets(&[Kind::Png, Kind::Jpeg], t), vec![Kind::Pdf]);
+        assert_eq!(common_targets(&[Kind::Txt, Kind::Docx], t), vec![Kind::Rtf, Kind::Html]);
+        assert!(common_targets(&[Kind::Png, Kind::Csv], t).is_empty());
+        assert!(common_targets(&[], t).is_empty());
     }
 }

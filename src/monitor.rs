@@ -28,7 +28,7 @@ pub enum Input {
 /// Minimum cursor movement (points) before mouse-down motion counts as a drag.
 const DRAG_THRESHOLD: f64 = 4.0;
 
-/// Drag state, same rules as the Swift `DragMonitor`.
+/// Drag state: Shift during a Finder file drag opens the Wheel.
 #[derive(Default)]
 pub struct Machine {
     down_at: Option<(f64, f64)>,

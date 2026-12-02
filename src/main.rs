@@ -1,12 +1,19 @@
 //! Cyclone: hold Shift while dragging a file in Finder, drop it on a wheel slice to convert it.
 
+mod access;
+mod cli;
 mod convert;
 mod data;
 mod formats;
 mod monitor;
+mod notify;
+mod pdftext;
 mod tools;
+mod verify;
 mod wheel;
 
+use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use formats::Kind;
@@ -14,23 +21,25 @@ use monitor::DragEvent;
 use tools::Tools;
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar};
-use objc2_foundation::ns_string;
+use block2::RcBlock;
+use objc2_foundation::{NSTimer, ns_string};
 
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn AXIsProcessTrusted() -> bool;
-}
+/// How often to look for a change of the Accessibility permission, in seconds.
+const TRUST_POLL_SECS: f64 = 2.0;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if cli::is_command(&args) {
+        std::process::exit(cli::run(&args, Tools::detect()));
+    }
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    if !unsafe { AXIsProcessTrusted() } {
+    let trusted = access::is_trusted();
+    if !trusted {
         eprintln!("Cyclone needs Accessibility permission to see Shift during a drag. Opening Settings.");
-        let _ = std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .status();
+        access::open_settings();
     }
 
     // Menu-bar icon with a Quit item. The item must be kept alive for the whole run.
@@ -40,6 +49,16 @@ fn main() {
     }
     let menu = NSMenu::new(mtm);
     let tools = Tools::detect();
+    let status = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc::<NSMenuItem>(),
+            &objc2_foundation::NSString::from_str(access::status_line(trusted)),
+            None,
+            ns_string!(""),
+        )
+    };
+    menu.addItem(&status);
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
     // Disabled lines (no action) telling Pon which optional tools to install.
     for (name, brew) in tools.missing() {
         let title = objc2_foundation::NSString::from_str(&format!("Missing {name}: {brew}"));
@@ -63,14 +82,18 @@ fn main() {
     item.setMenu(Some(&menu));
 
     let wheel = Rc::new(wheel::Wheel::new(mtm));
-    let _monitor = monitor::start({
+    let make_monitor = {
+        let wheel = wheel.clone();
+        move || monitor::start({
         let wheel = wheel.clone();
         move |event| match event {
             DragEvent::Start { point, files } => {
-                // A PDF has no slices; then nothing is shown and Drop picks nothing.
-                let targets = files.first().and_then(|f| Kind::from_path(f)).map(|k| k.targets(tools));
-                if let Some(targets) = targets.filter(|t| !t.is_empty()) {
-                    wheel.show(point, &targets);
+                // No slices (a needed tool is missing) shows nothing, and Drop picks nothing.
+                // Only slices that fit every dragged file, so a multi-file drop converts them all.
+                let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
+                let targets = formats::common_targets(&kinds, tools);
+                if !targets.is_empty() {
+                    wheel.show(point, &targets, &wheel::title_for(&files));
                 }
             }
             DragEvent::Move { point } => {
@@ -89,15 +112,45 @@ fn main() {
                                 continue;
                             }
                             match convert::convert(&file, target, tools) {
-                                Ok(out) => eprintln!("converted: {}", out.display()),
-                                Err(e) => eprintln!("convert failed for {}: {e}", file.display()),
+                                Ok(out) => {
+                                    eprintln!("converted: {}", out.display());
+                                    // Open the new file with an independent reader. A bad one is kept and flagged.
+                                    if let Err(problem) = verify::verify(&out, target) {
+                                        eprintln!("check failed for {}: {problem}", out.display());
+                                        notify::show("Cyclone: check the new file", &notify::damaged_text(&file, target, &problem));
+                                    }
+                                }
+                                Err(e) => {
+                                    eprintln!("convert failed for {}: {e}", file.display());
+                                    notify::show("Cyclone: conversion failed", &notify::failure_text(&file, target, &e));
+                                }
                             }
                         }
                     });
                 }
             }
         }
+        })
+    };
+
+    let monitor = Rc::new(RefCell::new(Some(make_monitor())));
+    // The monitor sees nothing until Accessibility is granted, so a grant after launch needs a new one.
+    let was_trusted = Cell::new(trusted);
+    let timer_monitor = monitor.clone();
+    let tick = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+        let now = access::is_trusted();
+        match access::change(was_trusted.replace(now), now) {
+            access::Change::None => return,
+            access::Change::Granted => {
+                // Drop the old monitor first so one event is never handled twice.
+                timer_monitor.borrow_mut().take();
+                *timer_monitor.borrow_mut() = Some(make_monitor());
+            }
+            access::Change::Revoked => {}
+        }
+        status.setTitle(&objc2_foundation::NSString::from_str(access::status_line(now)));
     });
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(TRUST_POLL_SECS, true, &tick) };
 
     app.run();
 }

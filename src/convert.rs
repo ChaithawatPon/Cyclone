@@ -81,12 +81,22 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     let done = (|| -> Result<(), String> {
     match backend(from, target) {
         Backend::Sips => run_sips(src, target.sips_name().ok_or("sips cannot write this kind")?, &out)?,
-        Backend::Office => run_office(src, &out)?,
         Backend::Textutil => run_textutil(src, target, &out)?,
         Backend::Pandoc => run_pandoc(src, target, &out)?,
-        Backend::LibreOffice => run_libreoffice(src, from, target, &out)?,
+        Backend::LibreOffice => run_libreoffice(src, target, &out)?,
         Backend::Ffmpeg => run_ffmpeg(src, from, target, &out)?,
-        Backend::TextToPdf => via_docx(&out, |tmp| run_textutil(src, Kind::Docx, tmp))?,
+        Backend::PdfText => {
+            let text = crate::pdftext::text(src)?;
+            if target == Kind::Docx {
+                // Flowing paragraphs. LibreOffice's PDF import makes one floating text box per line, which Word shows broken.
+                let tmp = temp_file("txt");
+                let result = std::fs::write(&tmp, text).map_err(|e| format!("cannot write file: {e}")).and_then(|_| run_textutil(&tmp, Kind::Docx, &out));
+                let _ = std::fs::remove_file(&tmp);
+                result?;
+            } else {
+                std::fs::write(&out, text).map_err(|e| format!("cannot write file: {e}"))?;
+            }
+        }
         Backend::MarkdownToPdf => via_docx(&out, |tmp| run_pandoc(src, Kind::Docx, tmp))?,
         Backend::Data => {
             let text = std::fs::read_to_string(src).map_err(|e| format!("cannot read file: {e}"))?;
@@ -108,14 +118,13 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
 
 enum Backend {
     Sips,
-    Office,
     Textutil,
     Pandoc,
     LibreOffice,
     Ffmpeg,
-    TextToPdf,
     MarkdownToPdf,
     Data,
+    PdfText,
 }
 
 /// Which program does this conversion. Only called for pairs `targets()` allows.
@@ -124,20 +133,27 @@ fn backend(from: Kind, target: Kind) -> Backend {
     match (from, target) {
         (Png | Jpeg, _) => Backend::Sips,
         (Csv, Json) | (Json, Csv) => Backend::Data,
-        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Docx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
+        (Pdf, Txt | Docx) => Backend::PdfText,
+        (Csv, Xlsx) | (Xlsx, Csv) | (Pdf, Pptx) | (Docx, Odt) | (Pptx, Odp) | (Odt | Odp, _) => Backend::LibreOffice,
         (Mp3 | M4a | Wav | Mp4 | Mov, _) => Backend::Ffmpeg,
         (Md, Pdf) => Backend::MarkdownToPdf,
         (Md, _) | (_, Md) => Backend::Pandoc,
-        (Txt | Rtf | Html, Pdf) => Backend::TextToPdf,
-        (_, Pdf) => Backend::Office,
+        (_, Pdf) => Backend::LibreOffice,
         _ => Backend::Textutil,
     }
 }
 
-/// Make a temporary DOCX with `make`, print it to `out` with office2pdf, always remove the temp file.
+/// A new temp file name. A counter in the name: two conversions at once must not share one temp file.
+fn temp_file(ext: &str) -> PathBuf {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("cyclone-{}-{n}.{ext}", std::process::id()))
+}
+
+/// Make a temporary DOCX with `make`, print it to `out` with LibreOffice, always remove the temp file.
 fn via_docx(out: &Path, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join(format!("{}.docx", unique("cyclone")));
-    let result = make(&tmp).and_then(|_| run_office(&tmp, out));
+    let tmp = temp_file("docx");
+    let result = make(&tmp).and_then(|_| run_libreoffice(&tmp, Kind::Pdf, out));
     let _ = std::fs::remove_file(&tmp);
     result
 }
@@ -169,7 +185,7 @@ fn run_sips(src: &Path, format: &str, out: &Path) -> Result<(), String> {
 fn run_textutil(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     let format = target.textutil_name().ok_or("textutil cannot write this kind")?;
     let result = Command::new("/usr/bin/textutil")
-        .args(["-convert", format])
+        .args(["-convert", format, "-encoding", "UTF-8"])
         .arg(src)
         .arg("-output")
         .arg(out)
@@ -184,6 +200,8 @@ fn run_pandoc(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     match target {
         Kind::Md => cmd.args(["-t", "gfm"]),
         Kind::Txt => cmd.args(["-t", "plain"]),
+        // A standalone page: the bare fragment has no charset, so Thai (and any non-ASCII text) opens garbled.
+        Kind::Html => cmd.args(["-s", "--metadata"]).arg(format!("pagetitle={}", src.file_stem().unwrap_or_default().to_string_lossy())),
         _ => &mut cmd,
     };
     run_limited(cmd, "pandoc", TOOL_TIMEOUT)
@@ -201,8 +219,11 @@ fn run_ffmpeg(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), St
 }
 
 /// LibreOffice writes `<stem>.<ext>` into an empty temp folder, then the file is moved to `out`.
-fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(), String> {
+fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
     let soffice = Tools::find("soffice").ok_or("LibreOffice not found")?;
+    // One run at a time: two runs share the profile folder, and a shared output folder would be wiped by the first to finish.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(unique("cyclone-lo"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make temp folder: {e}"))?;
     let format = match target {
@@ -213,9 +234,11 @@ fn run_libreoffice(src: &Path, from: Kind, target: Kind, out: &Path) -> Result<(
     // Own profile folder so a LibreOffice window Pon already has open does not block the run.
     let profile = dir.join("profile");
     cmd.arg(format!("-env:UserInstallation=file://{}", profile.display())).arg("--headless");
-    if from == Kind::Pdf {
-        cmd.arg("--infilter=writer_pdf_import");
-    } else if from == Kind::Csv {
+    let ext = src.extension().map(|e| e.to_ascii_lowercase());
+    // A PDF source here means PDF to PPTX: open it in Impress so each page becomes a slide.
+    if ext.as_deref().is_some_and(|e| e == "pdf") {
+        cmd.arg("--infilter=impress_pdf_import");
+    } else if ext.as_deref().is_some_and(|e| e == "csv") {
         cmd.arg("--infilter=CSV:44,34,76,1"); // UTF-8, so BOM-less Thai text is not read as Latin-1
     }
     cmd.args(["--convert-to", format, "--outdir"]).arg(&dir).arg(src);
@@ -250,17 +273,16 @@ fn finish(result: std::io::Result<std::process::Output>, name: &str) -> Result<(
     }
 }
 
-fn run_office(src: &Path, out: &Path) -> Result<(), String> {
-    let result = office2pdf::convert(src).map_err(|e| format!("office2pdf failed: {e}"))?;
-    std::fs::write(out, result.pdf).map_err(|e| format!("cannot write PDF: {e}"))
-}
+#[cfg(test)]
+pub(crate) const TINY_PNG_FOR_TESTS: [u8; 67] = tests::TINY_PNG;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verify;
 
     /// 1x1 PNG
-    const TINY_PNG: [u8; 67] = [
+    pub(super) const TINY_PNG: [u8; 67] = [
             0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
             0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
             0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
@@ -313,14 +335,18 @@ mod tests {
     }
 
     #[test]
-    fn txt_to_pdf_via_docx_and_back_to_txt() {
+    fn txt_to_pdf_with_libreoffice_and_docx_back_to_txt() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
         let d = temp_dir("txtpdf");
         let src = d.join("a.txt");
         std::fs::write(&src, "hello pdf").unwrap();
-        let pdf = convert(&src, Kind::Pdf, Tools::default()).unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
         assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
-        let docx = convert(&src, Kind::Docx, Tools::default()).unwrap();
-        let txt = convert(&docx, Kind::Txt, Tools::default()).unwrap();
+        let docx = convert(&src, Kind::Docx, tools).unwrap();
+        let txt = convert(&docx, Kind::Txt, tools).unwrap();
         assert!(std::fs::read_to_string(txt).unwrap().contains("hello pdf"));
     }
 
@@ -338,13 +364,13 @@ mod tests {
     fn every_offered_pair_has_a_backend_that_matches_its_tool() {
         use Kind::*;
         assert!(matches!(backend(Png, Pdf), Backend::Sips));
-        assert!(matches!(backend(Docx, Pdf), Backend::Office));
+        assert!(matches!(backend(Docx, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Odt, Pdf), Backend::LibreOffice));
-        assert!(matches!(backend(Pdf, Docx), Backend::LibreOffice));
+        assert!(matches!(backend(Pdf, Docx), Backend::PdfText));
         assert!(matches!(backend(Xlsx, Csv), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Xlsx), Backend::LibreOffice));
         assert!(matches!(backend(Csv, Json), Backend::Data));
-        assert!(matches!(backend(Txt, Pdf), Backend::TextToPdf));
+        assert!(matches!(backend(Txt, Pdf), Backend::LibreOffice));
         assert!(matches!(backend(Md, Pdf), Backend::MarkdownToPdf));
         assert!(matches!(backend(Md, Html), Backend::Pandoc));
         assert!(matches!(backend(Docx, Md), Backend::Pandoc));
@@ -439,16 +465,24 @@ mod tests {
         assert_eq!(result.unwrap(), out);
     }
 
+    /// ASCII on purpose: Thai through a LibreOffice-made PDF is a known PDFKit limit.
+    const SENTINEL: &str = "cyclone-check-42";
+
+    /// Every pair the Wheel can offer, run on real files. Each output must open in an independent reader
+    /// (`verify`), keep the sample sentence exactly once, and leave the source file unchanged.
     #[test]
     fn every_offered_pair_converts_real_files() {
         let tools = Tools::detect();
         if tool_tests_skip(tools.libreoffice && tools.ffmpeg, "LibreOffice or ffmpeg") {
             return;
         }
+        if !tools.pandoc {
+            eprintln!("skipped: pandoc is not installed, so Markdown pairs are not checked in the matrix");
+        }
         let d = temp_dir("matrix");
         let ok = |r: Result<PathBuf, String>| r.expect("sample");
         let txt = d.join("s.txt");
-        std::fs::write(&txt, "hello cyclone").unwrap();
+        std::fs::write(&txt, SENTINEL).unwrap();
         // A real 64x64 image: the hand-written 1x1 PNG gives a JPEG that sips cannot read back.
         let png = d.join("s.png");
         let made = Command::new(Tools::find("ffmpeg").unwrap())
@@ -458,9 +492,9 @@ mod tests {
             .unwrap();
         assert!(made.status.success(), "ffmpeg png sample failed");
         let csv = d.join("s.csv");
-        std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+        std::fs::write(&csv, format!("name,value\n{SENTINEL},2\n")).unwrap();
         let json = d.join("s.json");
-        std::fs::write(&json, "[{\"a\": \"1\"}]").unwrap();
+        std::fs::write(&json, format!("[{{\"a\": \"{SENTINEL}\"}}]")).unwrap();
         let md = d.join("s.md");
         std::fs::write(&md, "# Title\n\nhello\n").unwrap();
         let docx = ok(convert(&txt, Kind::Docx, tools));
@@ -474,7 +508,7 @@ mod tests {
             let r = Command::new(&ffmpeg).args(args).arg(out).output().unwrap();
             assert!(r.status.success(), "ffmpeg sample failed");
         }
-        let samples = vec![
+        let mut samples = vec![
             png.clone(),
             ok(convert(&png, Kind::Jpeg, tools)),
             txt.clone(),
@@ -493,20 +527,212 @@ mod tests {
             mp4.clone(),
             ok(convert(&mp4, Kind::Mov, tools)),
         ];
+        if tools.pandoc {
+            let md = d.join("s.md");
+            std::fs::write(&md, format!("# Title\n\n{SENTINEL}\n")).unwrap();
+            samples.push(md);
+        }
         let mut failures = Vec::new();
         let mut count = 0;
         for src in samples {
             let from = Kind::from_path(&src).unwrap();
             for target in from.targets(tools) {
                 count += 1;
-                match convert(&src, target, tools) {
-                    Ok(out) if std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) => {}
-                    other => failures.push(format!("{} ({}) -> {}: {:?}", from.label(), src.display(), target.label(), other)),
+                let label = format!("{} ({}) -> {}", from.label(), src.display(), target.label());
+                let before = std::fs::read(&src).unwrap();
+                let result = convert(&src, target, tools);
+                if std::fs::read(&src).unwrap() != before {
+                    failures.push(format!("{label}: the source file changed"));
+                }
+                let out = match result {
+                    Ok(out) => out,
+                    Err(e) => {
+                        failures.push(format!("{label}: {e}"));
+                        continue;
+                    }
+                };
+                if let Err(e) = verify::verify(&out, target) {
+                    failures.push(format!("{label}: damaged: {e}"));
+                    continue;
+                }
+                if let Err(e) = verify::same_as_source(&src, from, &out, target) {
+                    failures.push(format!("{label}: {e}"));
+                }
+                // The words must survive, and exactly once: the LibreOffice PDF import once doubled them.
+                if let (Ok(a), Ok(b)) = (verify::readback(&src, from), verify::readback(&out, target)) {
+                    let found = b.matches(SENTINEL).count();
+                    if a.contains(SENTINEL) && found != 1 {
+                        failures.push(format!("{label}: the sample sentence appears {found} times, expected 1"));
+                    }
                 }
             }
         }
         eprintln!("matrix: {count} conversions, {} failed", failures.len());
         assert!(failures.is_empty(), "failed pairs:\n{}", failures.join("\n"));
+    }
+
+    /// Regression: LibreOffice's PDF import gave one floating text box per line and Word showed a broken page.
+    #[test]
+    fn pdf_to_docx_is_flowing_text_not_text_boxes() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("pdfdocx");
+        let src = d.join("a.txt");
+        std::fs::write(&src, "hello report\n\nสวัสดี line two").unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
+        let docx = convert(&pdf, Kind::Docx, tools).unwrap();
+        let xml = Command::new("/usr/bin/unzip").args(["-p"]).arg(&docx).arg("word/document.xml").output().unwrap();
+        let xml = String::from_utf8_lossy(&xml.stdout);
+        assert!(xml.contains("hello report") && xml.contains("line two"), "words missing: {xml}");
+        assert!(!xml.contains("txbxContent"), "text boxes in the DOCX");
+        let pptx = convert(&pdf, Kind::Pptx, tools).unwrap();
+        let slide = Command::new("/usr/bin/unzip").args(["-p"]).arg(&pptx).arg("ppt/slides/slide1.xml").output().unwrap();
+        assert!(String::from_utf8_lossy(&slide.stdout).contains("hello report"), "slide 1 lost the text");
+        assert!(pdf.exists() && docx.exists());
+    }
+
+    #[test]
+    fn pdf_to_txt_keeps_the_words() {
+        // PDF to TXT itself needs no tool; LibreOffice only makes the sample PDF.
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("pdftxt");
+        let src = d.join("a.txt");
+        std::fs::write(&src, "hello pdfkit world").unwrap();
+        let pdf = convert(&src, Kind::Pdf, tools).unwrap();
+        let txt = convert(&pdf, Kind::Txt, tools).unwrap();
+        let got = std::fs::read_to_string(txt).unwrap();
+        assert!(got.contains("hello pdfkit world"), "got {got:?}");
+    }
+
+    #[test]
+    fn pdf_without_text_is_an_error_and_leaves_no_file() {
+        let d = temp_dir("pdfscan");
+        let bad = d.join("scan.pdf");
+        std::fs::write(&bad, b"not a pdf").unwrap();
+        assert!(convert(&bad, Kind::Txt, Tools::default()).is_err());
+        assert!(!d.join("scan.txt").exists());
+    }
+
+    /// One-slide flat ODP with the text "hello slide". LibreOffice turns it into a real ODP and a real PPTX.
+    const FLAT_ODP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="p1"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="4cm"><draw:text-box><text:p>hello slide</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>"#;
+
+    const THAI: &str = "สวัสดี ภาษาไทย";
+
+    /// The Thai sentence must come out once on every path that handles Thai. The LibreOffice-made PDF path is
+    /// left out on purpose: PDFKit reads its fallback font wrongly (see the checking spec).
+    #[test]
+    fn thai_survives_the_paths_that_support_it() {
+        let tools = Tools::default(); // only the tools macOS ships: textutil, the Rust parser, PDFKit
+        let d = temp_dir("thai");
+        let check = |label: &str, out: &Path, kind: Kind| {
+            verify::verify(out, kind).unwrap_or_else(|e| panic!("{label}: damaged: {e}"));
+            let text = verify::readback(out, kind).unwrap();
+            assert_eq!(text.matches(THAI).count(), 1, "{label}: Thai text not kept exactly once in {text:?}");
+        };
+        // textutil: TXT, RTF and HTML and DOCX to each other.
+        let txt = d.join("t.txt");
+        std::fs::write(&txt, THAI).unwrap();
+        let rtf = convert(&txt, Kind::Rtf, tools).unwrap();
+        let html = convert(&txt, Kind::Html, tools).unwrap();
+        let docx = convert(&txt, Kind::Docx, tools).unwrap();
+        for (src, kind) in [(&txt, Kind::Txt), (&rtf, Kind::Rtf), (&html, Kind::Html), (&docx, Kind::Docx)] {
+            for target in kind.targets(tools) {
+                let out = convert(src, target, tools).unwrap();
+                check(&format!("{} -> {}", kind.label(), target.label()), &out, target);
+            }
+        }
+        // The Rust parser: CSV and JSON.
+        let csv = d.join("t.csv");
+        std::fs::write(&csv, format!("name\n{THAI}\n")).unwrap();
+        let json = convert(&csv, Kind::Json, tools).unwrap();
+        check("CSV -> JSON", &json, Kind::Json);
+        check("JSON -> CSV", &convert(&json, Kind::Csv, tools).unwrap(), Kind::Csv);
+        // pandoc.
+        if tools_pandoc() {
+            let pandoc = Tools { pandoc: true, ..Tools::default() };
+            let md = d.join("t.md");
+            std::fs::write(&md, format!("# {THAI}\n\n{THAI}\n")).unwrap();
+            // The heading and the body both hold the sentence, so only check that it is present and the file is sound.
+            for target in [Kind::Docx, Kind::Html, Kind::Txt] {
+                let out = convert(&md, target, pandoc).unwrap();
+                verify::verify(&out, target).unwrap();
+                assert!(verify::readback(&out, target).unwrap().contains(THAI), "MD -> {}: Thai lost", target.label());
+            }
+        } else {
+            eprintln!("skipped: pandoc is not installed, so the Thai Markdown paths are not checked");
+        }
+        // A PDF made by the macOS printing system, then read by PDFKit.
+        let cups = Path::new("/usr/sbin/cupsfilter");
+        if cups.exists() {
+            let made = Command::new(cups).arg(&txt).output().unwrap();
+            if made.status.success() && !made.stdout.is_empty() {
+                let pdf = d.join("t.pdf");
+                std::fs::write(&pdf, &made.stdout).unwrap();
+                for target in [Kind::Txt, Kind::Docx] {
+                    let out = convert(&pdf, target, tools).unwrap();
+                    check(&format!("PDF -> {}", target.label()), &out, target);
+                }
+            } else {
+                eprintln!("skipped: cupsfilter could not make a Thai PDF");
+            }
+        } else {
+            eprintln!("skipped: cupsfilter is not available");
+        }
+    }
+
+    fn tools_pandoc() -> bool {
+        Tools::detect().pandoc
+    }
+
+    /// Real PPTX and ODP sources: every slice they offer must give a real file, and the PDF must hold the slide text.
+    #[test]
+    fn pptx_and_odp_sources_convert() {
+        let tools = Tools::detect();
+        if tool_tests_skip(tools.libreoffice, "LibreOffice") {
+            return;
+        }
+        let d = temp_dir("slides");
+        let flat = d.join("deck.fodp");
+        std::fs::write(&flat, FLAT_ODP).unwrap();
+        // Own profile folder: this runs beside the tests that use the shared one.
+        for ext in ["odp", "pptx"] {
+            let made = Command::new(Tools::find("soffice").unwrap())
+                .arg(format!("-env:UserInstallation=file://{}", d.join("profile").display()))
+                .args(["--headless", "--convert-to", ext, "--outdir"])
+                .arg(&d)
+                .arg(&flat)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "sample {ext} failed");
+        }
+        for name in ["deck.odp", "deck.pptx"] {
+            let src = d.join(name);
+            let from = Kind::from_path(&src).unwrap();
+            let targets = from.targets(tools);
+            assert!(targets.contains(&Kind::Pdf), "{name} offers no PDF");
+            for target in targets {
+                let out = convert(&src, target, tools).unwrap_or_else(|e| panic!("{name} -> {}: {e}", target.label()));
+                let bytes = std::fs::read(&out).unwrap();
+                match target {
+                    Kind::Pdf => {
+                        assert!(bytes.starts_with(b"%PDF"), "{name}: not a PDF");
+                        assert!(crate::pdftext::text(&out).unwrap().contains("hello slide"), "{name}: PDF lost the slide text");
+                    }
+                    _ => {
+                        assert!(bytes.starts_with(b"PK"), "{name} -> {}: not a zip file", target.label());
+                        verify::verify(&out, target).unwrap_or_else(|e| panic!("{name} -> {}: damaged: {e}", target.label()));
+                        let text = verify::readback(&out, target).unwrap();
+                        assert_eq!(text.matches("hello slide").count(), 1, "{name} -> {}: slide text not kept exactly once", target.label());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,63 +1,39 @@
-# DragDrop
+# Cyclone
 
-A native macOS menu-bar utility built with **Swift** and **AppKit**: hold **Shift (`⇧`)** while dragging a file in Finder to summon a borderless radial wheel under your cursor, then drop the file onto a format slice to convert it in place.
+A macOS menu-bar app written in Rust. Hold **Shift** while dragging a file in Finder and a radial Wheel opens under the cursor. Drop the file on a slice to convert it. The new file is saved next to the original, and the original is never changed.
 
-Two conversion families:
+Which slices appear depends on the file. Images, text, data and PDF files convert with tools built into macOS and plain Rust. Document PDFs, ODT/ODP, Markdown, audio and video need optional tools that you install with `brew`: LibreOffice, `pandoc`, `ffmpeg`. Cyclone detects them at launch, hides slices that need a missing tool, and lists the missing tools in its menu. It never installs anything.
 
-- **Images** — PNG, JPEG, HEIC, TIFF, GIF, BMP, via the macOS built-in `/usr/bin/sips`.
-- **Office documents** — DOCX, XLSX, PPTX, PDF, ODT, ODS, ODP, via [LibreOffice](https://www.libreoffice.org/) headless (`soffice --headless --convert-to`). The wheel offers only the targets that make sense for the dragged file's type (e.g. a `.docx` offers DOCX/ODT/PDF; a `.pdf` offers DOCX as a best-effort fallback).
-
-The converted file is saved next to the original, never overwriting it.
-
-> Inspired by the shift-drag-to-convert interaction in [Tangerine](https://apps.apple.com/app/tangerine) by Leap Studio (Mac App Store, image-only). This project is an independent implementation written from scratch — no decompiled or copied code — extended with Office document conversion, which Tangerine does not have.
-
----
+Start with `CONTEXT.md` (goals and decisions), then `ARCHITECTURE.md` (code layout) and `GLOSSARY.md` (words).
 
 ## Requirements
 
-- macOS 13+, Apple Silicon or Intel.
-- [LibreOffice](https://www.libreoffice.org/) installed (`brew install --cask libreoffice`) for Office document conversion. Image conversion works without it.
-- Accessibility permission (prompted on first launch) — needed to detect the Shift key during a Finder drag.
+- macOS 13 or newer, Apple Silicon.
+- Accessibility permission, needed to see Shift during a drag. The menu shows its status.
 
-## Building
-
-```bash
-./scripts/build-app.sh
-open build/DragDrop.app
-```
-
-Or open `DragDrop.xcodeproj` in Xcode and run.
-
-First launch may be blocked by Gatekeeper since the build is ad-hoc signed, not notarized. If `open` fails with `_LSOpenURLsWithCompletionHandler() failed`, either:
+## Build and test
 
 ```bash
-/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -f build/DragDrop.app
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+cargo test
+scripts/build-app.sh
+open build/Cyclone.app
 ```
 
-or launch the binary directly: `build/DragDrop.app/Contents/MacOS/DragDrop`.
+The build is ad-hoc signed, not notarized. If Gatekeeper blocks it, run the binary at `build/Cyclone.app/Contents/MacOS/Cyclone`.
 
-## Architecture
+## Command line
 
-```text
-DragDrop/
-├── App/            AppDelegate, entry point, LSUIElement menu-bar lifecycle
-├── Models/         ImageFormat, DocumentFormat, FormatItem (shared wheel-item protocol)
-├── Services/       DragMonitor (global Shift+drag detection), AccessibilityManager,
-│                   ImageConversionService (sips), DocumentConversionService (soffice)
-└── UI/              StatusBarController, RadialWheelPanelController, RadialWheelView
+The same binary converts without Finder, for testing. Several files at once work, and each gets its own line of output:
+
+```bash
+Cyclone=build/Cyclone.app/Contents/MacOS/Cyclone
+$Cyclone targets report.pdf        # slices it offers: txt docx pptx
+$Cyclone convert docx a.pdf b.pdf  # exit code 1 if any file failed
+$Cyclone check a.docx b.docx       # opens each file with an independent reader; exit 1 if damaged
+$Cyclone check ~/Documents/pdfs    # a folder is searched, with a summary line at the end
 ```
 
-- **`DragMonitor`** — global `NSEvent` monitor for `.leftMouseDown/.leftMouseDragged/.leftMouseUp/.flagsChanged`, detects an active Finder drag via `NSPasteboard(name: .drag)` and whether Shift is held.
-- **`RadialWheelPanelController` / `RadialWheelView`** — a borderless, non-activating `NSPanel` rendering a custom radial hit-test wheel; routes to the image or document format set depending on the dragged file's type, sharing one view via the `FormatItem`/`WheelItem` abstraction.
-- **`ImageConversionService`** / **`DocumentConversionService`** — background-queue `Process` wrappers around `sips` and `soffice --headless`, each writing to a scratch dir first so a same-format conversion never clobbers the source.
+`scripts/test-3x.sh` runs the suite three times in a row and lists any check skipped for a missing tool.
 
-## Known limitations
-
-- Ad-hoc signed only — not notarized, not App Store distributed.
-- Requires LibreOffice installed separately; it isn't bundled into the app.
-- PPTX/ODP conversion paths exercised in code review but not yet tested against real slide decks.
-- No automated test suite yet.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Tests that need LibreOffice or `ffmpeg` skip when the tool is missing. The AppKit layer (Wheel, monitor, menu) is checked by hand in Finder.

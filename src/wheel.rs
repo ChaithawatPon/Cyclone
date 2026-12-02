@@ -3,7 +3,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
+use std::path::PathBuf;
+use std::ptr::NonNull;
+use std::time::Instant;
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -12,7 +16,7 @@ use objc2_app_kit::{
     NSForegroundColorAttributeName, NSPanel, NSStringDrawing, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString, NSTimer};
 
 use crate::formats::Kind;
 
@@ -20,6 +24,14 @@ use crate::formats::Kind;
 pub const INNER: f64 = 52.0;
 /// Outside this radius the cursor picks no slice.
 pub const OUTER: f64 = 140.0;
+/// Room around the ring for the dark disc and the grown slice.
+const MARGIN: f64 = 12.0;
+/// Half the panel size; the wheel is drawn around (HALF, HALF).
+const HALF: f64 = OUTER + MARGIN;
+/// The pop-in (scale and fade) lasts this long, in seconds.
+const POP_SECS: f64 = 0.12;
+/// The pulse ring lasts this long, in seconds.
+const PULSE_SECS: f64 = 0.35;
 /// Popup-menu window level, above normal and floating windows.
 const POPUP_LEVEL: isize = 101;
 
@@ -36,10 +48,48 @@ pub fn slice_at(center: (f64, f64), point: (f64, f64), slices: usize) -> Option<
     Some(((angle + step / 2.0) / step) as usize % slices)
 }
 
+/// (scale, alpha) of the pop-in `elapsed` seconds after the wheel opened.
+fn pop(elapsed: f64) -> (f64, f64) {
+    let t = (elapsed / POP_SECS).clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - t) * (1.0 - t);
+    // Never fully transparent: if the fade timer cannot run, the wheel is still visible.
+    (0.8 + 0.2 * ease, 0.3 + 0.7 * ease)
+}
+
+/// (radius, alpha) of the pulse ring, or `None` once it is over.
+fn pulse(elapsed: f64) -> Option<(f64, f64)> {
+    let t = elapsed / PULSE_SECS;
+    (0.0..1.0).contains(&t).then(|| (60.0 + 90.0 * t, 0.9 * (1.0 - t)))
+}
+
+/// What the centre shows while idle: the file name, or the count for several files.
+pub fn title_for(files: &[PathBuf]) -> String {
+    match files {
+        [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        many => format!("{} files", many.len()),
+    }
+}
+
+/// `text` cut to `max` characters with an ellipsis, so it fits in the centre.
+fn short(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    format!("{}…", text.chars().take(max - 1).collect::<String>())
+}
+
 #[derive(Default)]
 struct Ivars {
     targets: RefCell<Vec<Kind>>,
     hovered: Cell<Option<usize>>,
+    title: RefCell<String>,
+    shown_at: Cell<Option<Instant>>,
+}
+
+impl Ivars {
+    fn elapsed(&self) -> f64 {
+        self.shown_at.get().map_or(f64::MAX, |t| t.elapsed().as_secs_f64())
+    }
 }
 
 define_class!(
@@ -63,57 +113,99 @@ impl WheelView {
     }
 
     fn draw(&self) {
-        let targets = self.ivars().targets.borrow();
+        let iv = self.ivars();
+        let targets = iv.targets.borrow();
         let n = targets.len();
         if n == 0 {
             return;
         }
-        let c = NSPoint::new(OUTER, OUTER);
+        let elapsed = iv.elapsed();
+        let (scale, _) = pop(elapsed);
+        let c = NSPoint::new(HALF, HALF);
+        let hovered = iv.hovered.get();
+
+        // Dark glass disc with a pale edge: stands out on light and dark windows alike.
+        let disc_r = (OUTER + 8.0) * scale;
+        let disc = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(
+            NSPoint::new(c.x - disc_r, c.y - disc_r),
+            NSSize::new(disc_r * 2.0, disc_r * 2.0),
+        ));
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.08, 0.09, 0.11, 0.78).setFill();
+        disc.fill();
+        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.35).setStroke();
+        disc.setLineWidth(1.5);
+        disc.stroke();
+
         let step = 360.0 / n as f64;
         for (i, kind) in targets.iter().enumerate() {
-            let hot = self.ivars().hovered.get() == Some(i);
+            let hot = hovered == Some(i);
             // Slice i spans clockwise-from-top [i-0.5, i+0.5]*step; AppKit arcs use counter-clockwise from +x.
             let (start, end) = (90.0 - (i as f64 - 0.5) * step, 90.0 - (i as f64 + 0.5) * step);
-            let outer = if hot { OUTER } else { OUTER - 8.0 };
+            let outer = (if hot { OUTER } else { OUTER - 8.0 }) * scale;
+            let inner = INNER * scale;
             let path = NSBezierPath::bezierPath();
             path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, outer, start, end, true);
-            path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, INNER, end, start, false);
+            path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, inner, end, start, false);
             path.closePath();
-            color(*kind, if hot { 0.95 } else { 0.6 }).setFill();
+            color(*kind, hot).setFill();
             path.fill();
             NSColor::whiteColor().setStroke();
+            path.setLineWidth(if hot { 3.0 } else { 2.0 });
             path.stroke();
 
             let mid = (90.0 - i as f64 * step).to_radians();
-            let r = (INNER + outer) / 2.0;
-            draw_label(kind.label(), NSPoint::new(c.x + r * mid.cos(), c.y + r * mid.sin()));
+            let r = (inner + outer) / 2.0;
+            draw_text(kind.label(), NSPoint::new(c.x + r * mid.cos(), c.y + r * mid.sin()), 14.0);
+        }
+
+        if let Some((radius, alpha)) = pulse(elapsed) {
+            let ring = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(
+                NSPoint::new(c.x - radius, c.y - radius),
+                NSSize::new(radius * 2.0, radius * 2.0),
+            ));
+            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, alpha).setStroke();
+            ring.setLineWidth(3.0);
+            ring.stroke();
+        }
+
+        // Centre: what is dragged, and where it goes when the cursor is on a slice.
+        let title = iv.title.borrow();
+        match hovered {
+            Some(i) => {
+                draw_text(&format!("{} to", short(&title, 10)), NSPoint::new(c.x, c.y + 13.0), 11.0);
+                draw_text(targets[i].label(), NSPoint::new(c.x, c.y - 6.0), 18.0);
+            }
+            None => draw_text(&short(&title, 12), c, 13.0),
         }
     }
 }
 
-/// Stable per-kind colour, hue taken from the label text.
-fn color(kind: Kind, alpha: f64) -> Retained<NSColor> {
-    let hue = kind.label().bytes().map(u32::from).sum::<u32>() % 360;
-    NSColor::colorWithHue_saturation_brightness_alpha(hue as f64 / 360.0, 0.6, 0.85, alpha)
+/// Fixed per-kind colour: fully opaque so it reads on the dark disc, brighter under the cursor.
+fn color(kind: Kind, hot: bool) -> Retained<NSColor> {
+    NSColor::colorWithHue_saturation_brightness_alpha(kind.hue() as f64 / 360.0, 0.62, if hot { 0.98 } else { 0.8 }, 1.0)
 }
 
-fn draw_label(text: &str, center: NSPoint) {
+/// Bold white text centred on `center`, with a soft dark copy underneath so it reads on any slice colour.
+fn draw_text(text: &str, center: NSPoint, size: f64) {
     let s = NSString::from_str(text);
-    let font = NSFont::boldSystemFontOfSize(13.0);
-    let white = NSColor::whiteColor();
-    let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
-        NSDictionary::from_slices(
-            &[NSFontAttributeName, NSForegroundColorAttributeName],
-            &[font.as_ref() as &AnyObject, white.as_ref() as &AnyObject],
-        )
+    let font = NSFont::boldSystemFontOfSize(size);
+    let draw = |color: &NSColor, dx: f64, dy: f64| {
+        let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
+            NSDictionary::from_slices(
+                &[NSFontAttributeName, NSForegroundColorAttributeName],
+                &[font.as_ref() as &AnyObject, color.as_ref() as &AnyObject],
+            )
+        };
+        unsafe {
+            let size: NSSize = s.sizeWithAttributes(Some(&attrs));
+            s.drawAtPoint_withAttributes(
+                NSPoint::new(center.x - size.width / 2.0 + dx, center.y - size.height / 2.0 + dy),
+                Some(&attrs),
+            );
+        }
     };
-    unsafe {
-        let size: NSSize = s.sizeWithAttributes(Some(&attrs));
-        s.drawAtPoint_withAttributes(
-            NSPoint::new(center.x - size.width / 2.0, center.y - size.height / 2.0),
-            Some(&attrs),
-        );
-    }
+    draw(&NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.45), 1.0, -1.0);
+    draw(&NSColor::whiteColor(), 0.0, 0.0);
 }
 
 /// Borderless non-activating floating panel holding the wheel view.
@@ -126,7 +218,7 @@ pub struct Wheel {
 impl Wheel {
     /// Build the hidden panel. Call once on the main thread.
     pub fn new(mtm: MainThreadMarker) -> Wheel {
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(OUTER * 2.0, OUTER * 2.0));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(HALF * 2.0, HALF * 2.0));
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
             frame,
@@ -152,13 +244,32 @@ impl Wheel {
     }
 
     /// Show the wheel centred on `center` (screen coords, y-up), slices in the order given.
-    pub fn show(&self, center: (f64, f64), targets: &[Kind]) {
+    /// `title` is what the centre shows: the dragged file's name, or the file count.
+    pub fn show(&self, center: (f64, f64), targets: &[Kind], title: &str) {
+        let iv = self.view.ivars();
         self.center.set(center);
-        *self.view.ivars().targets.borrow_mut() = targets.to_vec();
-        self.view.ivars().hovered.set(None);
-        self.panel.setFrameOrigin(NSPoint::new(center.0 - OUTER, center.1 - OUTER));
+        *iv.targets.borrow_mut() = targets.to_vec();
+        *iv.title.borrow_mut() = title.to_string();
+        iv.hovered.set(None);
+        iv.shown_at.set(Some(Instant::now()));
+        self.panel.setAlphaValue(pop(0.0).1);
+        self.panel.setFrameOrigin(NSPoint::new(center.0 - HALF, center.1 - HALF));
         self.view.setNeedsDisplay(true);
         self.panel.orderFrontRegardless(); // never makes Cyclone active, Finder keeps focus
+
+        // Redraw 60 times a second for the pop-in and the pulse, then stop the timer.
+        let view = self.view.clone();
+        let tick = RcBlock::new(move |timer: NonNull<NSTimer>| {
+            let elapsed = view.ivars().elapsed();
+            if let Some(window) = view.window() {
+                window.setAlphaValue(pop(elapsed).1);
+            }
+            view.setNeedsDisplay(true);
+            if elapsed >= PULSE_SECS {
+                unsafe { timer.as_ref().invalidate() };
+            }
+        });
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &tick) };
     }
 
     /// Highlight and return the slice under `point` (screen coords).
@@ -185,6 +296,33 @@ mod tests {
     fn at(deg_cw_from_top: f64, r: f64) -> (f64, f64) {
         let a = deg_cw_from_top.to_radians();
         (C.0 + r * a.sin(), C.1 + r * a.cos())
+    }
+
+    #[test]
+    fn pop_in_grows_from_80_percent_and_fades_in() {
+        assert_eq!(pop(0.0), (0.8, 0.3));
+        assert_eq!(pop(POP_SECS), (1.0, 1.0));
+        assert_eq!(pop(5.0), (1.0, 1.0));
+        let (scale, alpha) = pop(POP_SECS / 2.0);
+        assert!(scale > 0.8 && scale < 1.0 && alpha > 0.0 && alpha < 1.0);
+    }
+
+    #[test]
+    fn pulse_ring_expands_fades_and_ends() {
+        let (r0, a0) = pulse(0.0).unwrap();
+        let (r1, a1) = pulse(PULSE_SECS * 0.9).unwrap();
+        assert!(r1 > r0 && a1 < a0);
+        assert!(r1 < HALF, "ring must stay inside the panel");
+        assert_eq!(pulse(PULSE_SECS), None);
+        assert_eq!(pulse(f64::MAX), None);
+    }
+
+    #[test]
+    fn centre_title_is_the_name_or_the_count() {
+        assert_eq!(title_for(&[PathBuf::from("/a/report.pdf")]), "report.pdf");
+        assert_eq!(title_for(&[PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")]), "3 files");
+        assert_eq!(short("short.pdf", 12), "short.pdf");
+        assert_eq!(short("a-very-long-file-name.pdf", 12), "a-very-long…");
     }
 
     #[test]
