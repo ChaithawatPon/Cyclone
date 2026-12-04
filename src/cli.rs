@@ -38,7 +38,7 @@ fn check_paths(args: &[String], mut report: impl FnMut(&str)) -> Summary {
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) => {
-                // A path Pon typed that does not exist is an error, not something to skip.
+                // A path the user typed that does not exist is an error, not something to skip.
                 summary.checked += 1;
                 summary.damaged += 1;
                 report(&format!("BAD   {}: cannot read it: {e}", path.display()));

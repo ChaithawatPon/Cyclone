@@ -16,7 +16,7 @@ It started as a Swift/AppKit app called DragDrop. The Swift code was removed onc
 
 ## Scope of v1
 
-Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF converts to TXT and DOCX through PDFKit text (DOCX built with `textutil`; flowing paragraphs, no layout or pictures; a scan with no text gives an error). Optional tools, installed by Pon with brew and only detected by Cyclone: LibreOffice (every PDF output from DOCX, XLSX, PPTX, TXT, RTF, HTML; ODT, ODP, CSV from XLSX, PDF to PPTX, one slide per page), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A file's own format is never shown as a slice.
+Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF converts to TXT and DOCX through PDFKit text (DOCX built with `textutil`; flowing paragraphs, no layout or pictures; a scan with no text gives an error). Optional tools, installed by the user with brew and only detected by Cyclone: LibreOffice (every PDF output from DOCX, XLSX, PPTX, TXT, RTF, HTML; ODT, ODP, CSV from XLSX, PDF to PPTX, one slide per page), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A file's own format is never shown as a slice.
 
 Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notarization, the App Store.
 
@@ -25,9 +25,9 @@ Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notari
 - Full Rust rewrite, Apple Silicon only (`aarch64-apple-darwin`), macOS 13 or newer.
 - AppKit is reached through the `objc2`, `objc2-app-kit` and `objc2-foundation` crates, plus `block2` for event callbacks.
 - Images use `sips`, not a Rust image crate, so there is no extra dependency.
-- GIF and HEIC were removed (Pon does not use them). The Wheel shows at most 8 slices; see issue #13 for the wider plan.
-- LibreOffice is not bundled. Pon installs it with brew and Cyclone only detects it. The `office2pdf` crate (Typst, 61 MB binary) was dropped on Pon's decision of 2026-12-01, so document-to-PDF needs LibreOffice and the app stays small.
-- The repo is private: `ChaithawatPon/Cyclone`. Issues live there. The local folder is `~/work/active/cyclone`.
+- GIF and HEIC were removed (the maintainer does not use them). The Wheel shows at most 8 slices; see issue #13 for the wider plan.
+- LibreOffice is not bundled. The user installs it with brew and Cyclone only detects it. The `office2pdf` crate (Typst, 61 MB binary) was dropped on the maintainer's decision of 2026-12-01, so document-to-PDF needs LibreOffice and the app stays small.
+- Issues live at `ChaithawatPon/Cyclone`.
 
 ## Status
 
@@ -42,5 +42,5 @@ Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notari
 - Run `cargo test` before every commit. Rust is at `/opt/homebrew/opt/rustup/bin` (keg-only, not on PATH).
 - Build the app with `scripts/build-app.sh`. It makes `build/Cyclone.app`, ad-hoc signed.
 - Share one build folder across worktrees (`CARGO_TARGET_DIR`) to save disk.
-- Work comes from GitHub issues. Feature work goes on a branch and a draft PR. Nothing is merged without Pon.
-- Ask Pon before adding any dependency.
+- Work comes from GitHub issues. Feature work goes on a branch and a draft PR. Nothing is merged without the maintainer.
+- Ask the maintainer before adding any dependency.

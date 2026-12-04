@@ -1,4 +1,4 @@
-//! Optional tools Pon installs with brew. Cyclone only looks for them, it never installs anything.
+//! Optional tools the user installs with brew. Cyclone only looks for them, it never installs anything.
 
 use std::path::PathBuf;
 

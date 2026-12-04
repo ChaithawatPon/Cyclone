@@ -59,7 +59,7 @@ fn main() {
     };
     menu.addItem(&status);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    // Disabled lines (no action) telling Pon which optional tools to install.
+    // Disabled lines (no action) telling the user which optional tools to install.
     for (name, brew) in tools.missing() {
         let title = objc2_foundation::NSString::from_str(&format!("Missing {name}: {brew}"));
         let line = unsafe {

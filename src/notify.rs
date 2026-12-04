@@ -14,7 +14,7 @@ fn script(title: &str, body: &str) -> String {
     format!("display notification \"{}\" with title \"{}\"", esc(body), esc(title))
 }
 
-/// One line telling Pon which file failed and why.
+/// One line telling the user which file failed and why.
 pub fn failure_text(file: &Path, target: Kind, error: &str) -> String {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let text = format!("{name} to {}: {error}", target.label());
@@ -24,7 +24,7 @@ pub fn failure_text(file: &Path, target: Kind, error: &str) -> String {
     }
 }
 
-/// Body for a new file that failed the damage check. The file is kept so Pon can still look at it.
+/// Body for a new file that failed the damage check. The file is kept so the user can still look at it.
 pub fn damaged_text(file: &Path, target: Kind, problem: &str) -> String {
     failure_text(file, target, &format!("the new file may be damaged ({problem})"))
 }
