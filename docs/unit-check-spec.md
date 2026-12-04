@@ -14,7 +14,7 @@ For every pair of formats the Wheel can offer, a conversion of a real sample fil
 2. keeps the words of the source, exactly once, and
 3. leaves the source file unchanged.
 
-A damaged file must make a test fail, and must make the app warn Pon.
+A damaged file must make a test fail, and must make the app warn the user.
 
 ## Definitions
 
@@ -29,9 +29,9 @@ A damaged file must make a test fail, and must make the app warn Pon.
 2. **Reader check, `verify(path, kind)`** in `src/verify.rs`: one rule per kind, listed in the next section.
 3. **Real-file matrix**, `every_offered_pair_converts_real_files` in `src/convert.rs`: converts every pair from real samples and applies the reader check, the sentinel rule, the unchanged-source rule, and `same_as_source` (image pixel size, audio and video duration).
 4. **Named regression tests** for failures that really happened: `pdf_to_docx_is_flowing_text_not_text_boxes`, `pdf_without_text_is_an_error_and_leaves_no_file`, `pptx_and_odp_sources_convert`, `good_files_pass_and_half_files_fail`.
-5. **Command line**: `cyclone check <file-or-folder>...` runs layer 2 on any file Pon has, folders searched, a summary line at the end, exit code 1 if any is damaged.
-6. **Runtime warning**: after each Finder conversion the app runs layer 2 and shows a "may be damaged" notification on failure. The file is kept, never deleted (Pon's decision).
-7. **Manual, by Pon**: open one PDF to DOCX output in Word. Our readers are not Word.
+5. **Command line**: `cyclone check <file-or-folder>...` runs layer 2 on any file the user has, folders searched, a summary line at the end, exit code 1 if any is damaged.
+6. **Runtime warning**: after each Finder conversion the app runs layer 2 and shows a "may be damaged" notification on failure. The file is kept, never deleted (maintainer's decision).
+7. **Manual, by the maintainer**: open one PDF to DOCX output in Word. Our readers are not Word.
 
 ## Reader rule for each kind
 
@@ -41,7 +41,7 @@ A damaged file must make a test fail, and must make the app warn Pon.
 - RTF, HTML, TXT: `textutil` reads it.
 - XLSX: sound zip with `xl/workbook.xml`. PPTX: sound zip with `ppt/slides/slide1.xml`. ODP: sound zip with `content.xml`.
 - PNG, JPEG: `sips` reports a positive width and height.
-- CSV: the Rust parser accepts it. JSON: the Rust parser accepts it as an array of flat objects (a nested JSON of Pon's own would fail this check, which is a known false alarm).
+- CSV: the Rust parser accepts it. JSON: the Rust parser accepts it as an array of flat objects (a nested JSON would fail this check, which is a known false alarm).
 - MD: valid UTF-8 text.
 - MP3, M4A, WAV, MP4, MOV: `ffmpeg -v error -i file -f null -` decodes the whole file and prints nothing.
 - Every kind: the file exists and is not empty.
@@ -92,7 +92,7 @@ Closed by tickets #35 to #41: Markdown in the matrix, image size, media duration
 
 ## Still open
 
-- The file set of Pon's own real PDFs and documents is run by hand with `cyclone check <folder>`; it is not part of `cargo test` because it may be private.
+- A set of real PDFs and documents is run by hand with `cyclone check <folder>`; it is not part of `cargo test` because it may be private data.
 - Checks that a well-formed but wrong conversion is wrong (shifted CSV columns) remain out of scope.
 
 ## Adding a new format

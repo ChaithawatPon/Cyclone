@@ -231,7 +231,7 @@ fn run_libreoffice(src: &Path, target: Kind, out: &Path) -> Result<(), String> {
         other => other.extension(),
     };
     let mut cmd = Command::new(soffice);
-    // Own profile folder so a LibreOffice window Pon already has open does not block the run.
+    // Own profile folder so a LibreOffice window the user already has open does not block the run.
     let profile = dir.join("profile");
     cmd.arg(format!("-env:UserInstallation=file://{}", profile.display())).arg("--headless");
     let ext = src.extension().map(|e| e.to_ascii_lowercase());

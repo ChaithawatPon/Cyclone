@@ -56,7 +56,7 @@ AppKit objects (`Wheel`, `Monitor`, the status item) live on the main thread onl
 
 ## Dependencies
 
-`objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`. No others. Adding one needs Pon's approval.
+`objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`. No others. Adding one needs the maintainer's approval.
 
 ## Known gaps
 
