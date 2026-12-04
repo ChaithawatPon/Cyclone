@@ -1,5 +1,9 @@
 # Cyclone
 
+[![Cyclone demo: hold Shift, drag a file, drop on a format](docs/media/cyclone-demo.gif)](docs/media/cyclone-launch.mp4)
+
+*Click the demo for the 45 s video with voice-over.*
+
 A macOS menu-bar app written in Rust. Hold **Shift** while dragging a file in Finder and a radial Wheel opens under the cursor. Drop the file on a slice to convert it. The new file is saved next to the original, and the original is never changed.
 
 Which slices appear depends on the file. Images, text, data and PDF files convert with tools built into macOS and plain Rust. Document PDFs, ODT/ODP, Markdown, audio and video need optional tools that you install with `brew`: LibreOffice, `pandoc`, `ffmpeg`. Cyclone detects them at launch, hides slices that need a missing tool, and lists the missing tools in its menu. It never installs anything.
