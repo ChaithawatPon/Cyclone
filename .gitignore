@@ -2,3 +2,8 @@ target/
 .DS_Store
 .remember/
 build/
+
+# Local agent config (not part of the public project)
+/CLAUDE.md
+/.agent-tools.json
+/.claude/settings.json
