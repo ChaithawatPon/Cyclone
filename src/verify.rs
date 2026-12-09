@@ -13,6 +13,15 @@ use crate::tools::Tools;
 
 /// Ok when the file opens and has a sane structure for its kind.
 pub fn verify(path: &Path, kind: Kind) -> Result<(), String> {
+    // A folder result (a PDF turned into page pictures): every file in it must be sound, and it must not be empty.
+    if path.is_dir() {
+        let mut files: Vec<_> = std::fs::read_dir(path).map_err(|e| format!("cannot read the folder: {e}"))?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        if files.is_empty() {
+            return Err("the folder is empty".into());
+        }
+        files.sort();
+        return files.iter().try_for_each(|f| verify(f, kind).map_err(|e| format!("{}: {e}", f.file_name().unwrap_or_default().to_string_lossy())));
+    }
     let size = std::fs::metadata(path).map_err(|e| format!("cannot read the file: {e}"))?.len();
     if size == 0 {
         return Err("the file is empty".into());
