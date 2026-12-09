@@ -86,7 +86,7 @@ test("escape: pr-batch-ok in PR body skips size and isolation, never ticket ids 
   assert.equal(escapeReason("text\npr-batch-ok: workflow plus its script"), "workflow plus its script");
   assert.equal(escapeReason("no escape here"), "");
   assert.equal(escapeReason("pr-batch-ok:   "), "");
-  const input = { files: [ns(".github/workflows/ci.yml"), ns("a.ts")], commits: [{ subject: "x" }], base: "main", head: "feat/a" };
+  const input = { files: [ns(".github/workflows/ci.yml"), ns("a.ts")], commits: [{ subject: "x" }], base: "main", head: "wip-a" };
   assert.equal(runChecks({ ...input, body: "pr-batch-ok: reason" }).length, 2);
   assert.equal(runChecks(input).length, 3);
 });
