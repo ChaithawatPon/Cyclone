@@ -50,10 +50,10 @@ const SCALE: f64 = 150.0 / 72.0;
 /// JPEG quality, 0 to 1.
 const JPEG_QUALITY: f64 = 0.9;
 
-/// Render every page to JPEG bytes at 150 DPI on white, one page at a time so memory stays flat.
+/// Render every page to JPEG (or PNG when `png`) bytes at 150 DPI on white, one page at a time so memory stays flat.
 /// `sink(index, count, bytes)` gets the pages in order, `index` from 0. An error from the sink stops the run.
 /// Fails when the PDF cannot be opened, is locked, or has no pages.
-pub fn render_jpegs(path: &Path, mut sink: impl FnMut(usize, usize, Vec<u8>) -> Result<(), String>) -> Result<(), String> {
+pub fn render_pages(path: &Path, png: bool, mut sink: impl FnMut(usize, usize, Vec<u8>) -> Result<(), String>) -> Result<(), String> {
     let doc = objc2::rc::autoreleasepool(|_| open(path))?;
     if unsafe { msg_send![&*doc, isLocked] } {
         return Err("the PDF is locked with a password".into());
@@ -64,14 +64,14 @@ pub fn render_jpegs(path: &Path, mut sink: impl FnMut(usize, usize, Vec<u8>) -> 
     }
     for index in 0..count {
         // A pool per page: each page picture is freed before the next one is made.
-        let bytes = objc2::rc::autoreleasepool(|_| page_jpeg(&doc, index))?;
+        let bytes = objc2::rc::autoreleasepool(|_| page_image(&doc, index, png))?;
         sink(index, count, bytes)?;
     }
     Ok(())
 }
 
-/// One page as JPEG bytes.
-fn page_jpeg(doc: &AnyObject, index: usize) -> Result<Vec<u8>, String> {
+/// One page as JPEG or PNG bytes.
+fn page_image(doc: &AnyObject, index: usize, png: bool) -> Result<Vec<u8>, String> {
     let page: Option<Retained<AnyObject>> = unsafe { msg_send![doc, pageAtIndex: index] };
     let page = page.ok_or_else(|| format!("cannot read page {}", index + 1))?;
     // kPDFDisplayBoxMediaBox = 0. A page turned 90 or 270 degrees shows with width and height swapped.
@@ -91,9 +91,10 @@ fn page_jpeg(doc: &AnyObject, index: usize) -> Result<Vec<u8>, String> {
     let quality: Retained<AnyObject> = unsafe { msg_send![number_class, numberWithDouble: JPEG_QUALITY] };
     let key = NSString::from_str("NSImageCompressionFactor");
     let props: Retained<AnyObject> = unsafe { msg_send![dict_class, dictionaryWithObject: &*quality, forKey: &*key] };
-    // NSBitmapImageFileTypeJPEG = 3.
-    let data: Option<Retained<AnyObject>> = unsafe { msg_send![&*rep, representationUsingType: 3usize, properties: &*props] };
-    let data = data.ok_or_else(|| format!("cannot make the JPEG of page {}", index + 1))?;
+    // NSBitmapImageFileType: PNG = 4, JPEG = 3. PNG has no quality setting.
+    let kind: usize = if png { 4 } else { 3 };
+    let data: Option<Retained<AnyObject>> = unsafe { msg_send![&*rep, representationUsingType: kind, properties: &*props] };
+    let data = data.ok_or_else(|| format!("cannot make the picture of page {}", index + 1))?;
     let len: usize = unsafe { msg_send![&*data, length] };
     let ptr: *const std::ffi::c_void = unsafe { msg_send![&*data, bytes] };
     if ptr.is_null() || len == 0 {
