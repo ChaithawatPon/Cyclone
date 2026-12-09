@@ -76,8 +76,8 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
-    if (from, target) == (Kind::Pdf, Kind::Jpeg) {
-        return pdf_to_jpeg(src);
+    if from == Kind::Pdf && matches!(target, Kind::Jpeg | Kind::Png) {
+        return pdf_to_images(src, target);
     }
     let out = free_path(src, target);
     let is_lo = matches!(backend(from, target), Backend::LibreOffice);
@@ -119,13 +119,13 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     Ok(out)
 }
 
-/// PDF to JPEG: one page gives `name.jpg`, more pages give a folder `name/` of `page-01.jpg`, `page-02.jpg`...
+/// PDF to JPEG or PNG: one page gives `name.jpg`, more pages give a folder `name/` of `page-01.jpg`, `page-02.jpg`...
 /// Returns the file or the folder. If anything fails, what this call made is removed, nothing else.
-fn pdf_to_jpeg(src: &Path) -> Result<PathBuf, String> {
+fn pdf_to_images(src: &Path, target: Kind) -> Result<PathBuf, String> {
     let mut made: Option<PathBuf> = None;
-    let result = crate::pdftext::render_jpegs(src, |index, count, bytes| {
+    let result = crate::pdftext::render_pages(src, target == Kind::Png, |index, count, bytes| {
         if count == 1 {
-            let out = create_new_file(src, &bytes)?;
+            let out = create_new_file(src, target, &bytes)?;
             made = Some(out);
             return Ok(());
         }
@@ -134,7 +134,7 @@ fn pdf_to_jpeg(src: &Path) -> Result<PathBuf, String> {
         }
         // Pad to at least 2 digits, wider when the page count needs it, so names sort in page order.
         let width = count.to_string().len().max(2);
-        let file = made.as_ref().expect("folder made at page 0").join(format!("page-{:0width$}.jpg", index + 1));
+        let file = made.as_ref().expect("folder made at page 0").join(format!("page-{:0width$}.{}", index + 1, target.extension()));
         write_new(&file, &bytes)
     });
     match result {
@@ -148,9 +148,9 @@ fn pdf_to_jpeg(src: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Write `bytes` to the first free `name.jpg` / `name 2.jpg`... next to `src`. `create_new` makes the claim atomic.
-fn create_new_file(src: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let mut out = free_path(src, Kind::Jpeg);
+/// Write `bytes` to the first free `name.<ext>` / `name 2.<ext>`... next to `src`. `create_new` makes the claim atomic.
+fn create_new_file(src: &Path, target: Kind, bytes: &[u8]) -> Result<PathBuf, String> {
+    let mut out = free_path(src, target);
     let dir = src.parent().unwrap_or(Path::new("."));
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("converted");
     let mut n = 2;
@@ -159,7 +159,7 @@ fn create_new_file(src: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         if !out.exists() {
             return Err(e);
         }
-        out = dir.join(format!("{stem} {n}.jpg"));
+        out = dir.join(format!("{stem} {n}.{}", target.extension()));
         n += 1;
     }
     Ok(out)
@@ -488,6 +488,23 @@ mod tests {
         // A taken folder name is never reused, and a landscape page stays landscape.
         let again = convert(&src, Kind::Jpeg, Tools::default()).unwrap();
         assert_eq!(again, d.join("book 2"));
+    }
+
+    #[test]
+    fn pdf_to_png_gives_png_file_or_folder() {
+        let d = temp_dir("pdfpng");
+        let one = d.join("one.pdf");
+        blank_pdf(&one, 1);
+        let out = convert(&one, Kind::Png, Tools::default()).unwrap();
+        assert_eq!(out, d.join("one.png"));
+        assert!(std::fs::read(&out).unwrap().starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(verify::verify(&out, Kind::Png).is_ok());
+        let many = d.join("many.pdf");
+        blank_pdf(&many, 3);
+        let dir = convert(&many, Kind::Png, Tools::default()).unwrap();
+        assert_eq!(dir, d.join("many"));
+        assert!(dir.join("page-01.png").is_file() && dir.join("page-03.png").is_file());
+        assert!(verify::verify(&dir, Kind::Png).is_ok());
     }
 
     #[test]
