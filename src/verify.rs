@@ -40,7 +40,7 @@ pub fn verify(path: &Path, kind: Kind) -> Result<(), String> {
         Kind::Xlsx => zip_with(path, "xl/workbook.xml"),
         Kind::Pptx => zip_with(path, "ppt/slides/slide1.xml"),
         Kind::Odp => zip_with(path, "content.xml"),
-        Kind::Png | Kind::Jpeg => image_size(path),
+        Kind::Png | Kind::Jpeg | Kind::Cutout => image_size(path),
         Kind::Csv => data::csv_to_json(&text_file(path)?).map(|_| ()),
         Kind::Json => data::json_to_csv(&text_file(path)?).map(|_| ()),
         Kind::Md => text_file(path).map(|_| ()),

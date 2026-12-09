@@ -8,6 +8,7 @@ mod formats;
 mod monitor;
 mod notify;
 mod pdftext;
+mod cutout;
 mod tools;
 mod verify;
 mod wheel;

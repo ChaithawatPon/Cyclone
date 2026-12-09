@@ -31,6 +31,10 @@ A Source file in PNG or JPEG.
 A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file too: its slices are TXT, DOCX, JPEG and PNG, and PPTX when LibreOffice is installed.
 _Avoid_: Office file
 
+**Cutout**:
+The slice on a PNG or JPEG that removes the background. It is not a file type: it writes `name cutout.png`, a PNG with a transparent background, next to the Source file. Hidden on macOS 13.
+_Avoid_: Remove background (in code), mask
+
 **Page folder**:
 The folder a PDF with more than one page becomes when converted to JPEG or PNG. It sits next to the Source file, is named after it, and holds one picture per page (`page-01.jpg`, `page-02.jpg`...). A one-page PDF gives a single picture file instead.
 _Avoid_: Output folder, album
