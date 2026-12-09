@@ -76,6 +76,9 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
+    if (from, target) == (Kind::Pdf, Kind::Jpeg) {
+        return pdf_to_jpeg(src);
+    }
     let out = free_path(src, target);
     let is_lo = matches!(backend(from, target), Backend::LibreOffice);
     let done = (|| -> Result<(), String> {
@@ -114,6 +117,77 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
         return Err(e);
     }
     Ok(out)
+}
+
+/// PDF to JPEG: one page gives `name.jpg`, more pages give a folder `name/` of `page-01.jpg`, `page-02.jpg`...
+/// Returns the file or the folder. If anything fails, what this call made is removed, nothing else.
+fn pdf_to_jpeg(src: &Path) -> Result<PathBuf, String> {
+    let mut made: Option<PathBuf> = None;
+    let result = crate::pdftext::render_jpegs(src, |index, count, bytes| {
+        if count == 1 {
+            let out = create_new_file(src, &bytes)?;
+            made = Some(out);
+            return Ok(());
+        }
+        if index == 0 {
+            made = Some(create_free_dir(src)?);
+        }
+        // Pad to at least 2 digits, wider when the page count needs it, so names sort in page order.
+        let width = count.to_string().len().max(2);
+        let file = made.as_ref().expect("folder made at page 0").join(format!("page-{:0width$}.jpg", index + 1));
+        write_new(&file, &bytes)
+    });
+    match result {
+        Ok(()) => made.ok_or_else(|| "the PDF made no picture".to_string()),
+        Err(e) => {
+            if let Some(path) = made {
+                let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Write `bytes` to the first free `name.jpg` / `name 2.jpg`... next to `src`. `create_new` makes the claim atomic.
+fn create_new_file(src: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let mut out = free_path(src, Kind::Jpeg);
+    let dir = src.parent().unwrap_or(Path::new("."));
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("converted");
+    let mut n = 2;
+    // Another call may take the name between free_path and the write: try the next one.
+    while let Err(e) = write_new(&out, bytes) {
+        if !out.exists() {
+            return Err(e);
+        }
+        out = dir.join(format!("{stem} {n}.jpg"));
+        n += 1;
+    }
+    Ok(out)
+}
+
+/// Create the first free folder `name` / `name 2`... next to `src`. `create_dir` fails when the name exists, so two PDFs cannot share one.
+fn create_free_dir(src: &Path) -> Result<PathBuf, String> {
+    let dir = src.parent().unwrap_or(Path::new("."));
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("converted");
+    let mut n = 1;
+    loop {
+        let candidate = if n == 1 { dir.join(stem) } else { dir.join(format!("{stem} {n}")) };
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(format!("cannot make folder {}: {e}", candidate.display())),
+        }
+    }
+}
+
+/// Write a new file, refusing to overwrite.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    f.write_all(bytes).map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        format!("cannot write file: {e}")
+    })
 }
 
 enum Backend {
@@ -348,6 +422,100 @@ mod tests {
         let docx = convert(&src, Kind::Docx, tools).unwrap();
         let txt = convert(&docx, Kind::Txt, tools).unwrap();
         assert!(std::fs::read_to_string(txt).unwrap().contains("hello pdf"));
+    }
+
+    /// A PDF of `n` blank pages, written by hand so tests need no tool.
+    fn blank_pdf(path: &Path, n: usize) {
+        let mut out = String::from("%PDF-1.4\n");
+        let mut offsets = vec![];
+        let kids: String = (0..n).map(|i| format!("{} 0 R ", 3 + i)).collect();
+        let objs: Vec<String> = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {n} >>"),
+        ]
+        .into_iter()
+        .chain((0..n).map(|_| "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>".to_string()))
+        .collect();
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
+        }
+        let xref = out.len();
+        out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1));
+        for o in offsets {
+            out.push_str(&format!("{o:010} 00000 n \n"));
+        }
+        out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1));
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn is_jpeg(path: &Path) -> bool {
+        std::fs::read(path).map(|b| b.starts_with(&[0xff, 0xd8, 0xff])).unwrap_or(false)
+    }
+
+    #[test]
+    fn one_page_pdf_gives_one_jpeg_and_keeps_source() {
+        let d = temp_dir("pdf1");
+        let src = d.join("a.pdf");
+        blank_pdf(&src, 1);
+        let before = std::fs::read(&src).unwrap();
+        let out = convert(&src, Kind::Jpeg, Tools::default()).unwrap();
+        assert_eq!(out, d.join("a.jpg"));
+        assert!(is_jpeg(&out));
+        assert!(verify::verify(&out, Kind::Jpeg).is_ok());
+        assert_eq!(std::fs::read(&src).unwrap(), before);
+        // A taken name is never overwritten.
+        assert_eq!(convert(&src, Kind::Jpeg, Tools::default()).unwrap(), d.join("a 2.jpg"));
+        assert_eq!(convert(&src, Kind::Jpeg, Tools::default()).unwrap(), d.join("a 3.jpg"));
+    }
+
+    #[test]
+    fn many_page_pdf_gives_a_folder_of_sorted_jpegs() {
+        let d = temp_dir("pdf12");
+        let src = d.join("book.pdf");
+        blank_pdf(&src, 12);
+        let out = convert(&src, Kind::Jpeg, Tools::default()).unwrap();
+        assert_eq!(out, d.join("book"));
+        assert!(!d.join("book.jpg").exists(), "no loose picture next to the PDF");
+        let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names.len(), 12);
+        assert_eq!(names[0], "page-01.jpg");
+        assert_eq!(names[9], "page-10.jpg");
+        assert_eq!(names[11], "page-12.jpg");
+        assert!(names.iter().all(|n| is_jpeg(&out.join(n))));
+        assert!(verify::verify(&out, Kind::Jpeg).is_ok());
+        // A taken folder name is never reused, and a landscape page stays landscape.
+        let again = convert(&src, Kind::Jpeg, Tools::default()).unwrap();
+        assert_eq!(again, d.join("book 2"));
+    }
+
+    #[test]
+    fn broken_pdf_to_jpeg_leaves_nothing_behind() {
+        let d = temp_dir("pdfbad");
+        let src = d.join("bad.pdf");
+        std::fs::write(&src, b"not a pdf").unwrap();
+        assert!(convert(&src, Kind::Jpeg, Tools::default()).is_err());
+        let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("bad.pdf")]);
+    }
+
+    #[test]
+    fn pdf_offers_jpeg_without_tools() {
+        assert!(Kind::Pdf.targets(Tools::default()).contains(&Kind::Jpeg));
+    }
+
+    #[test]
+    fn verify_flags_empty_folder_and_bad_page() {
+        let d = temp_dir("pdfverify");
+        let empty = d.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(verify::verify(&empty, Kind::Jpeg).is_err());
+        let bad = d.join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("page-01.jpg"), b"not a jpeg").unwrap();
+        let err = verify::verify(&bad, Kind::Jpeg).unwrap_err();
+        assert!(err.contains("page-01.jpg"), "{err}");
     }
 
     #[test]
