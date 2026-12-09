@@ -27,6 +27,8 @@ pub enum Kind {
     Wav,
     Mp4,
     Mov,
+    /// Not a file type: the "remove the background" slice on a picture. It writes a PNG.
+    Cutout,
 }
 
 impl Kind {
@@ -77,6 +79,7 @@ impl Kind {
             Kind::Wav => "wav",
             Kind::Mp4 => "mp4",
             Kind::Mov => "mov",
+            Kind::Cutout => "png",
         }
     }
 
@@ -101,6 +104,7 @@ impl Kind {
             Kind::Wav => "WAV",
             Kind::Mp4 => "MP4",
             Kind::Mov => "MOV",
+            Kind::Cutout => "CUTOUT",
         }
     }
 
@@ -109,24 +113,25 @@ impl Kind {
     pub fn hue(self) -> u32 {
         match self {
             Kind::Pdf => 0,
-            Kind::Pptx => 19,
-            Kind::Odp => 38,
-            Kind::Html => 57,
-            Kind::Json => 76,
-            Kind::Csv => 95,
-            Kind::Xlsx => 114,
-            Kind::M4a => 133,
-            Kind::Mp3 => 152,
-            Kind::Png => 171,
-            Kind::Jpeg => 190,
-            Kind::Docx => 209,
-            Kind::Odt => 228,
-            Kind::Rtf => 247,
-            Kind::Txt => 266,
-            Kind::Md => 285,
-            Kind::Mp4 => 304,
-            Kind::Mov => 323,
-            Kind::Wav => 342,
+            Kind::Pptx => 18,
+            Kind::Odp => 36,
+            Kind::Html => 54,
+            Kind::Json => 72,
+            Kind::Csv => 90,
+            Kind::Xlsx => 108,
+            Kind::M4a => 126,
+            Kind::Mp3 => 144,
+            Kind::Png => 162,
+            Kind::Jpeg => 180,
+            Kind::Docx => 198,
+            Kind::Odt => 216,
+            Kind::Rtf => 234,
+            Kind::Txt => 252,
+            Kind::Md => 270,
+            Kind::Mp4 => 288,
+            Kind::Mov => 306,
+            Kind::Wav => 324,
+            Kind::Cutout => 342,
         }
     }
 
@@ -190,6 +195,7 @@ impl Kind {
             Kind::Xlsx => &[(office, Kind::Csv)],
             Kind::Pptx => &[(office, Kind::Odp)],
             Kind::Pdf => &[(office, Kind::Pptx)],
+            Kind::Png | Kind::Jpeg => &[(tools.cutout, Kind::Cutout)],
             Kind::Html => &[(pandoc, Kind::Md)],
             Kind::Csv => &[(office, Kind::Xlsx)],
             _ => &[],
@@ -216,7 +222,7 @@ pub fn common_targets(kinds: &[Kind], tools: Tools) -> Vec<Kind> {
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 19] = [
+    const ALL: [Kind; 20] = [
         Kind::Png,
         Kind::Jpeg,
         Kind::Docx,
@@ -236,8 +242,9 @@ mod tests {
         Kind::Wav,
         Kind::Mp4,
         Kind::Mov,
+        Kind::Cutout,
     ];
-    const EVERYTHING: Tools = Tools { libreoffice: true, ffmpeg: true, pandoc: true };
+    const EVERYTHING: Tools = Tools { libreoffice: true, ffmpeg: true, pandoc: true, cutout: true };
 
     #[test]
     fn detects_kind_case_insensitively() {
@@ -255,6 +262,17 @@ mod tests {
                 assert!(d.min(360 - d) >= 15, "hues {a} and {b} too close");
             }
         }
+    }
+
+    #[test]
+    fn pictures_offer_cutout_only_when_macos_has_it() {
+        let on = Tools { cutout: true, ..Tools::default() };
+        assert_eq!(Kind::Png.targets(on), vec![Kind::Jpeg, Kind::Pdf, Kind::Cutout]);
+        assert_eq!(Kind::Jpeg.targets(on), vec![Kind::Png, Kind::Pdf, Kind::Cutout]);
+        assert!(!Kind::Png.targets(Tools::default()).contains(&Kind::Cutout));
+        // Cutout is a slice, never a file type, and nothing else offers it.
+        assert!(Kind::Cutout.targets(on).is_empty());
+        assert!(Kind::Pdf.targets(on).iter().all(|k| *k != Kind::Cutout));
     }
 
     #[test]
