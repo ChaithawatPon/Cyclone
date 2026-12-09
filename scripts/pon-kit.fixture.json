@@ -1,0 +1,11 @@
+{
+  "repo": "acme/widgets",
+  "integrationBranch": "development",
+  "protectedBranches": ["main"],
+  "guarded": {
+    "migration": ["packages/db/prisma/"],
+    "authPay": ["**/modules/auth/", "**/modules/payments/"],
+    "infra": [".github/workflows/", ".railway/", "**/wrangler.json", "**/wrangler.toml", "**/open-next.config."],
+    "secrets": []
+  }
+}

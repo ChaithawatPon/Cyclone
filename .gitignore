@@ -5,5 +5,4 @@ build/
 
 # Local agent config (not part of the public project)
 /CLAUDE.md
-/.pon-kit.json
 /.claude/settings.json
