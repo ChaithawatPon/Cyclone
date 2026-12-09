@@ -1,6 +1,8 @@
 //! Manual check: shows the Wheel for a PNG at screen point (600, 500), hovers slice 1, quits after 4 s.
 #[path = "../src/formats.rs"]
 mod formats;
+#[path = "../src/cutout.rs"]
+mod cutout;
 #[path = "../src/tools.rs"]
 mod tools;
 #[path = "../src/wheel.rs"]

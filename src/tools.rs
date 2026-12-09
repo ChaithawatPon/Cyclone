@@ -8,6 +8,8 @@ pub struct Tools {
     pub libreoffice: bool,
     pub ffmpeg: bool,
     pub pandoc: bool,
+    /// Background removal: built into macOS 14 and newer, nothing to install.
+    pub cutout: bool,
 }
 
 const DIRS: [&str; 4] =
@@ -17,12 +19,12 @@ impl Tools {
     /// Look in the usual brew and app folders. Run once at launch; restart the app after installing.
     pub fn detect() -> Tools {
         let dirs: Vec<PathBuf> = DIRS.iter().map(PathBuf::from).collect();
-        Tools::detect_in(&dirs)
+        Tools { cutout: crate::cutout::available(), ..Tools::detect_in(&dirs) }
     }
 
     pub fn detect_in(dirs: &[PathBuf]) -> Tools {
         let has = |name: &str| dirs.iter().any(|d| d.join(name).is_file());
-        Tools { libreoffice: has("soffice"), ffmpeg: has("ffmpeg"), pandoc: has("pandoc") }
+        Tools { libreoffice: has("soffice"), ffmpeg: has("ffmpeg"), pandoc: has("pandoc"), cutout: false }
     }
 
     /// Full path of an installed tool, for the backends that run it.
@@ -63,7 +65,7 @@ mod tests {
     fn finds_only_tools_that_exist() {
         let d = dir_with(&["ffmpeg", "soffice"], "some");
         let t = Tools::detect_in(&[d]);
-        assert_eq!(t, Tools { libreoffice: true, ffmpeg: true, pandoc: false });
+        assert_eq!(t, Tools { libreoffice: true, ffmpeg: true, pandoc: false, cutout: false });
     }
 
     #[test]

@@ -1,0 +1,16 @@
+name: CI
+
+# The merge guard reads the check named `ci`, so the job id stays `ci`.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test

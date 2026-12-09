@@ -76,6 +76,9 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
     if !from.targets(tools).contains(&target) {
         return Err(format!("cannot convert {} to {}", from.label(), target.label()));
     }
+    if target == Kind::Cutout {
+        return cut_out(src);
+    }
     if from == Kind::Pdf && matches!(target, Kind::Jpeg | Kind::Png) {
         return pdf_to_images(src, target);
     }
@@ -115,6 +118,24 @@ pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String
             let _ = std::fs::remove_file(&out);
         }
         return Err(e);
+    }
+    Ok(out)
+}
+
+/// Remove the background of a picture. The new file is `<name> cutout.png` (`<name> cutout 2.png`...) next to `src`.
+fn cut_out(src: &Path) -> Result<PathBuf, String> {
+    let png = crate::cutout::cut_out(src)?;
+    let dir = src.parent().unwrap_or(Path::new("."));
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("converted");
+    let mut out = dir.join(format!("{stem} cutout.png"));
+    let mut n = 2;
+    // Another call may take the name first: try the next one.
+    while let Err(e) = write_new(&out, &png) {
+        if !out.exists() {
+            return Err(e);
+        }
+        out = dir.join(format!("{stem} cutout {n}.png"));
+        n += 1;
     }
     Ok(out)
 }
@@ -505,6 +526,48 @@ mod tests {
         assert_eq!(dir, d.join("many"));
         assert!(dir.join("page-01.png").is_file() && dir.join("page-03.png").is_file());
         assert!(verify::verify(&dir, Kind::Png).is_ok());
+    }
+
+    #[test]
+    fn cutout_makes_a_transparent_png_next_to_the_source() {
+        let sample = Path::new("/Library/User Pictures/Animals/Parrot.heic");
+        let tools = Tools { cutout: crate::cutout::available(), ..Tools::default() };
+        if !tools.cutout || !sample.is_file() {
+            eprintln!("skipped: needs macOS 14 and the system sample pictures");
+            return;
+        }
+        let d = temp_dir("cutout");
+        let jpg = d.join("parrot.jpg");
+        run_sips(sample, "jpeg", &jpg).unwrap();
+        let before = std::fs::read(&jpg).unwrap();
+        let out = convert(&jpg, Kind::Cutout, tools).unwrap();
+        assert_eq!(out, d.join("parrot cutout.png"));
+        assert!(std::fs::read(&out).unwrap().starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(verify::verify(&out, Kind::Cutout).is_ok());
+        let alpha = Command::new("/usr/bin/sips").args(["-g", "hasAlpha"]).arg(&out).output().unwrap();
+        assert!(String::from_utf8_lossy(&alpha.stdout).contains("hasAlpha: yes"));
+        assert_eq!(std::fs::read(&jpg).unwrap(), before, "the source is never changed");
+        assert_eq!(convert(&jpg, Kind::Cutout, tools).unwrap(), d.join("parrot cutout 2.png"));
+    }
+
+    #[test]
+    fn cutout_without_a_subject_is_an_error_and_leaves_nothing() {
+        let tools = Tools { cutout: crate::cutout::available(), ..Tools::default() };
+        if !tools.cutout {
+            return;
+        }
+        let d = temp_dir("cutnone");
+        let png = d.join("blank.png");
+        std::fs::write(&png, TINY_PNG).unwrap();
+        assert!(convert(&png, Kind::Cutout, tools).is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn cutout_hidden_slice_cannot_be_forced() {
+        let png = temp_dir("cutoff").join("a.png");
+        std::fs::write(&png, TINY_PNG).unwrap();
+        assert!(convert(&png, Kind::Cutout, Tools::default()).is_err());
     }
 
     #[test]

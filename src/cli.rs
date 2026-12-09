@@ -16,6 +16,9 @@ pub fn is_command(args: &[String]) -> bool {
 
 /// Kind for an extension such as `pdf` or `docx`.
 fn parse_target(ext: &str) -> Option<Kind> {
+    if ext == "cutout" {
+        return Some(Kind::Cutout);
+    }
     Kind::from_path(Path::new(&format!("x.{}", ext.trim_start_matches('.'))))
 }
 
@@ -87,7 +90,7 @@ pub fn run(args: &[String], tools: Tools) -> i32 {
             for file in &args[1..] {
                 match Kind::from_path(Path::new(file)) {
                     Some(k) => {
-                        let names: Vec<_> = k.targets(tools).iter().map(|t| t.extension()).collect();
+                        let names: Vec<_> = k.targets(tools).iter().map(|t| if *t == Kind::Cutout { "cutout" } else { t.extension() }).collect();
                         println!("{file}: {}", if names.is_empty() { "(none)".into() } else { names.join(" ") });
                     }
                     None => println!("{file}: unsupported"),
@@ -142,6 +145,7 @@ mod tests {
 
     #[test]
     fn target_is_parsed_from_an_extension() {
+        assert_eq!(parse_target("cutout"), Some(Kind::Cutout));
         assert_eq!(parse_target("pdf"), Some(Kind::Pdf));
         assert_eq!(parse_target(".DOCX"), Some(Kind::Docx));
         assert_eq!(parse_target("gif"), None);
