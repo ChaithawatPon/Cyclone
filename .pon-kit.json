@@ -1,0 +1,25 @@
+{
+  "repo": "ChaithawatPon/Cyclone",
+  "integrationBranch": "main",
+  "protectedBranches": ["main"],
+  "commands": {
+    "lint": "cargo clippy --all-targets",
+    "test": "cargo test",
+    "build": "cargo build --release"
+  },
+  "worktreeBase": "refs/remotes/origin/main",
+  "labels": { "queue": "agent-harness", "needsHuman": "needs-human" },
+  "gates": {
+    "mergeGate": "scripts/merge-gate.mjs",
+    "factoryGuard": "scripts/factory-guard.mjs",
+    "checklist": "scripts/factory-checklist.mjs",
+    "prRules": "scripts/pr-rules.mjs"
+  },
+  "guarded": {
+    "migration": [],
+    "authPay": [],
+    "infra": [".github/workflows/", "scripts/build-app.sh"],
+    "secrets": []
+  },
+  "lessons": "docs/learn"
+}
