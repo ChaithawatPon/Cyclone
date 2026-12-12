@@ -50,7 +50,7 @@ export function checkIsolation(files) {
   return [];
 }
 
-// Starter copy from pon-kit templates/gates; this project owns it now. Branches that may never be a PR head:
+// Branches that may never be a PR head:
 // the protected and integration branches from .pon-kit.json (AGENT_TOOLS_CONFIG overrides the path, for tests).
 const PROJECT = (() => {
   try {

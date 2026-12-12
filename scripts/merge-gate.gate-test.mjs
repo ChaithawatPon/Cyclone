@@ -115,7 +115,7 @@ test("a PR that changes the gate itself asks, so a PR cannot widen its own merge
   }
 });
 
-test("a PR that changes .claude/settings.json merges like any other when green (Pon, 2026-11-19)", () => {
+test("a PR that changes .claude/settings.json merges like any other when green (2026-11-19)", () => {
   const r = decide(bash("gh pr merge 305 --merge"), { ...green, files: ["docs/x.md", ".claude/settings.json"] });
   assert.equal(r.decision, "allow");
 });

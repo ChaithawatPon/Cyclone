@@ -6,3 +6,4 @@ build/
 # Local agent config (not part of the public project)
 /CLAUDE.md
 /.claude/settings.json
+.scratch/

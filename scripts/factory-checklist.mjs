@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compare } from "./test-baseline.mjs";
 
-// Lite-lane size cap. 800 (Pon, 2026-11-11): #713 was 567 lines incl. 345 test lines, and the PR guard allows 1200.
+// Lite-lane size cap. 800 (2026-11-11): #713 was 567 lines incl. 345 test lines, and the PR guard allows 1200.
 const MAX_LINES = 800;
 const CI_OK = new Set(["green", "success", "skipped"]);
 
