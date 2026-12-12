@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-// Starter copy from pon-kit templates/gates. This project owns it now: edit it here, never in the plugin.
+// This project owns this file: edit it here.
 // Repo and integration branch come from the project's .pon-kit.json (AGENT_TOOLS_CONFIG overrides the path, for tests).
 // No config: repo and base stay empty, so every merge is asked about, never allowed.
 const PROJECT = (() => {
@@ -76,7 +76,7 @@ const NO_GUARDED = "no guarded paths in .pon-kit.json, so the gate cannot judge 
 
 // The gate and its wiring: a PR that changes them must not widen its own merge authority, so a human merges it.
 // The list is factory-guard.mjs GATE_FILE_PATTERNS (built-ins plus the project's `gateFiles`). .claude/settings.json is a gate
-// file only when the project lists it (Pon, 2026-11-19); the agent path also denies .claude/ files outside CLAUDE_REFUSE (#1413).
+// file only when the project lists it (2026-11-19); the agent path also denies .claude/ files outside CLAUDE_REFUSE (#1413).
 const GATE_FILES = () => (GUARD.load(), GUARD.GATE_FILE_PATTERNS);
 
 // Agent merges (the /factory pipeline) get stricter rules. The agent rules apply when the goal agent's environment says so
