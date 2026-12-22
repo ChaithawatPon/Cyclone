@@ -29,7 +29,7 @@ pub enum Kind {
     Mov,
     /// Not a file type: the "remove the background" slice on a picture. It writes a PNG.
     Cutout,
-    /// Not a file type: merges the dragged images into one PDF, one page per image, in drag order.
+    /// Not a file type: merges the dragged images into one PDF, one page per image, in file-name order.
     MergePdf,
     /// Not a file type: sends the dragged files by AirDrop. It converts nothing.
     AirDrop,

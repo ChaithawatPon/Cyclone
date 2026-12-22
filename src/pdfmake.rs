@@ -194,10 +194,65 @@ fn draw(pictures: &[Picture], size: PageSize, out: &Path) -> Result<(), String> 
     Ok(())
 }
 
+/// The pictures in file-name order, whatever order the drop gave them: case-insensitive, digit runs compared as
+/// numbers ("shot 2" before "shot 10"). Finder does not keep the click order.
+pub fn in_name_order(images: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = images.to_vec();
+    out.sort_by(|a, b| {
+        let (na, nb) = (name_of(a), name_of(b));
+        natural_cmp(&na, &nb).then_with(|| a.cmp(b))
+    });
+    out
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Compare two names: lower case, and each run of digits as one number.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let (na, nb) = (digits(&mut x), digits(&mut y));
+                let (na, nb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                match na.len().cmp(&nb.len()).then_with(|| na.cmp(nb)) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+            }
+            (Some(c), Some(d)) => {
+                x.next();
+                y.next();
+                match c.cmp(&d) {
+                    Ordering::Equal => {}
+                    other => return other,
+                }
+            }
+        }
+    }
+}
+
+/// Take the run of digits at the front of `it`.
+fn digits(it: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut out = String::new();
+    while let Some(c) = it.next_if(|c| c.is_ascii_digit()) {
+        out.push(c);
+    }
+    out
+}
+
 /// Make `<stem>-merged.pdf` next to the first picture (`<stem>-merged 2.pdf`... when taken) from all of `images`.
 pub fn merge_pdf(images: &[PathBuf], size: PageSize) -> Result<PathBuf, String> {
-    let first = images.first().ok_or("no pictures to merge")?;
-    publish(images, size, first, "-merged")
+    let ordered = in_name_order(images);
+    let first = ordered.first().ok_or("no pictures to merge")?;
+    publish(&ordered, size, first, "-merged")
 }
 
 /// Make `<stem>.pdf` next to one picture (`<stem> 2.pdf`... when taken).
@@ -318,16 +373,14 @@ mod tests {
         let b = picture(&d, "b.jpg", 10, 30);
         let before = std::fs::read(&a).unwrap();
         let first = merge_pdf(&[a.clone(), b.clone()], PageSize::Original).unwrap();
-        // Named after whichever picture is first in the drag, so the reversed drag gets its own stem.
+        // Named after the first picture in name order ("a"), whatever the drag order, so the reversed drag collides.
         let reversed = merge_pdf(&[b.clone(), a.clone()], PageSize::Original).unwrap();
-        let second = merge_pdf(&[a.clone(), b.clone()], PageSize::Original).unwrap();
         let third = merge_pdf(&[a.clone(), b.clone()], PageSize::Original).unwrap();
         assert_eq!(first, d.join("a-merged.pdf"));
-        assert_eq!(reversed, d.join("b-merged.pdf"));
-        assert_eq!(second, d.join("a-merged 2.pdf"));
+        assert_eq!(reversed, d.join("a-merged 2.pdf"));
         assert_eq!(third, d.join("a-merged 3.pdf"));
         assert_eq!(sizes(&first), vec![(40.0, 20.0), (10.0, 30.0)]);
-        assert_eq!(sizes(&reversed), vec![(10.0, 30.0), (40.0, 20.0)]);
+        assert_eq!(sizes(&reversed), vec![(40.0, 20.0), (10.0, 30.0)]);
         assert_eq!(std::fs::read(&a).unwrap(), before, "source changed");
         // No temp file is left behind.
         let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".cyclone-pdf")).collect();
@@ -354,6 +407,29 @@ mod tests {
         let gif = picture(&d, "g.gif", 5, 5);
         let heic = picture(&d, "h.heic", 12, 8);
         let out = merge_pdf(&[tif, bmp, gif, heic], PageSize::Original).unwrap();
-        assert_eq!(sizes(&out), vec![(30.0, 30.0), (20.0, 10.0), (5.0, 5.0), (12.0, 8.0)]);
+        // Name order: b.bmp, g.gif, h.heic, t.tif.
+        assert_eq!(sizes(&out), vec![(20.0, 10.0), (5.0, 5.0), (12.0, 8.0), (30.0, 30.0)]);
+    }
+
+    #[test]
+    fn names_sort_numbers_as_numbers_and_ignore_case() {
+        let p = |n: &str| PathBuf::from(format!("/x/{n}"));
+        let got: Vec<String> = in_name_order(&[p("shot 10.png"), p("Shot 2.png"), p("a.png"), p("shot 1.png")])
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(got, ["a.png", "shot 1.png", "Shot 2.png", "shot 10.png"]);
+    }
+
+    #[test]
+    fn merge_follows_name_order_whatever_the_drag_order() {
+        let d = dir("nameorder");
+        let ten = picture(&d, "shot 10.png", 10, 10);
+        let two = picture(&d, "Shot 2.png", 20, 20);
+        let one = picture(&d, "shot 1.png", 30, 30);
+        // Dragged in the order Finder gave, which is not name order.
+        let out = merge_pdf(&[ten, two, one], PageSize::Original).unwrap();
+        assert_eq!(out, d.join("shot 1-merged.pdf"));
+        assert_eq!(sizes(&out), vec![(30.0, 30.0), (20.0, 20.0), (10.0, 10.0)]);
     }
 }

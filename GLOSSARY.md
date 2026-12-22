@@ -32,7 +32,7 @@ A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source fi
 _Avoid_: Office file
 
 **Merge PDF**:
-The slice offered when two or more Source files are all images. It writes one PDF, one page per picture, in drag order, named after the first picture (`name-merged.pdf`). Not a file type.
+The slice offered when two or more Source files are all images. It writes one PDF, one page per picture, in file-name order (not drag order: Finder does not keep click order; numbers compare as numbers), named after the first picture in that order (`name-merged.pdf`). Not a file type.
 _Avoid_: Combine, join, PDF merge
 
 **Cutout**:

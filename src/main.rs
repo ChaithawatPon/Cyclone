@@ -86,8 +86,8 @@ fn on_event(event: DragEvent, screen: &dyn Screen, tools: Tools) -> Option<Job> 
 fn run_files(action: wheel::Action, files: &[PathBuf], tools: Tools) {
     match action {
         wheel::Action::Merge(page) => {
-            // All dragged pictures into one PDF, in drag order. Same check and notices as a conversion.
-            let first = files.first().cloned().unwrap_or_default();
+            // All dragged pictures into one PDF, in file-name order. Same check and notices as a conversion.
+            let first = pdfmake::in_name_order(files).first().cloned().unwrap_or_default();
             match pdfmake::merge_pdf(files, page_size(page)) {
                 Ok(out) => {
                     eprintln!("converted: {}", out.display());
@@ -371,7 +371,7 @@ mod e2e {
     }
 
     #[test]
-    fn shift_drag_two_pictures_onto_merge_makes_one_pdf_in_drag_order() {
+    fn shift_drag_two_pictures_onto_merge_makes_one_pdf_in_name_order() {
         let d = dir("merge");
         let files = [picture(&d, "a.png", 40, 20), picture(&d, "b.png", 10, 30)];
         let mut drive = Drive::new();
@@ -394,8 +394,9 @@ mod e2e {
         move_to(&mut drive, at(167.0, 180.0), &files); // A4 chip, 13 degrees clockwise of the slice's middle
         drive.feed(Input::Up { point: at(167.0, 180.0) });
         finish(drive);
-        assert_eq!(pdfs(&d), vec!["wide-merged.pdf"]);
-        assert_eq!(sizes(&d.join("wide-merged.pdf")), vec![(842.0, 595.0), (595.0, 842.0)]);
+        // Name order puts tall.png first, so the first page is the portrait one and the file is named after it.
+        assert_eq!(pdfs(&d), vec!["tall-merged.pdf"]);
+        assert_eq!(sizes(&d.join("tall-merged.pdf")), vec![(595.0, 842.0), (842.0, 595.0)]);
     }
 
     #[test]

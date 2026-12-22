@@ -1,6 +1,6 @@
 //! Manual check: shows the Wheel for a PNG at screen point (600, 500), hovers slice 1, quits after 4 s.
 //! With WHEEL_PNG_DIR set, renders offscreen instead: one PNG per source kind (all tools on), plus
-//! a wheel of the Cutout and AirDrop slices, a two-image drag, the same with the page-size ring open
+//! a wheel of the Cutout and AirDrop slices, a two-PNG drag (five slices), a two-image drag, the same with the page-size ring open
 //! (hovering MERGE PDF), and a single picture with its ring open. Nothing is shown on screen.
 #[path = "../src/formats.rs"]
 mod formats;
@@ -65,6 +65,10 @@ fn main() {
         let pair = [PathBuf::from("a.png"), PathBuf::from("b.jpg")];
         let pair_slices = formats::wheel_slices(&pair, all_tools);
         let at = |slices: &[Kind], kind: Kind| slices.iter().position(|k| *k == kind);
+        // Two PNGs: JPEG, SINGLE PDF, CUTOUT, MERGE PDF, AIRDROP (five slices).
+        let two_png = [PathBuf::from("a.png"), PathBuf::from("b.png")];
+        let two_png_slices = formats::wheel_slices(&two_png, all_tools);
+        wheels.push(("two-png".into(), two_png_slices, "2 files".into(), None, wheel::Drag::of(&two_png)));
         wheels.push(("two-images".into(), pair_slices.clone(), "2 files".into(), None, wheel::Drag::of(&pair)));
         wheels.push(("two-images-ring".into(), pair_slices.clone(), "2 files".into(), at(&pair_slices, Kind::MergePdf), wheel::Drag::of(&pair)));
         let photo = [PathBuf::from("photo.png")];

@@ -24,7 +24,7 @@ use crate::icons::{self, Page};
 /// Inside this radius the cursor picks no slice (dead zone).
 pub const INNER: f64 = 52.0;
 /// Outside this radius the cursor picks no slice.
-pub const OUTER: f64 = 140.0;
+pub const OUTER: f64 = 160.0;
 /// Page-size ring: chip centres sit this far from the wheel centre, chips have this radius.
 const RING_RADIUS: f64 = OUTER + 40.0;
 const CHIP_R: f64 = 30.0;
@@ -41,10 +41,9 @@ const HALF: f64 = RING_EDGE + MARGIN;
 const POP_SECS: f64 = 0.12;
 /// The pulse ring lasts this long, in seconds.
 const PULSE_SECS: f64 = 0.35;
-/// Icon size in points, and how far its centre sits outside / the label inside the slice middle.
+/// Icon size in points. Icon and label are placed along the slice middle, with this much air between them.
 const ICON_SIZE: f64 = 26.0;
-const ICON_OFFSET: f64 = 20.0;
-const LABEL_OFFSET: f64 = 13.0;
+const MARK_GAP: f64 = 3.0;
 /// Slice label size: small enough to clear the white centre circle.
 const SLICE_TEXT: f64 = 9.0;
 /// Popup-menu window level, above normal and floating windows.
@@ -85,6 +84,42 @@ impl Drag {
 /// What a slice reads. The image PDF slice says SINGLE PDF for several pictures: one page per picture file.
 pub fn slice_label(kind: Kind, drag: Drag) -> &'static str {
     if kind == Kind::Pdf && drag.images && drag.count >= 2 { "SINGLE PDF" } else { kind.label() }
+}
+
+/// Where a slice's icon and label sit, relative to the wheel centre, and how much the label is shrunk to fit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marks {
+    pub icon: (f64, f64),
+    pub label: (f64, f64),
+    pub label_scale: f64,
+}
+
+/// Estimated box of a slice label at full size (width, height), in points. Bold capitals are about 0.6 em wide,
+/// so 0.7 em per character leaves a margin.
+pub fn label_box(text: &str) -> (f64, f64) {
+    (text.chars().count() as f64 * SLICE_TEXT * 0.7, SLICE_TEXT * 1.3)
+}
+
+/// Icon and label of slice `index` of `slices`, on the slice middle: the icon towards the outer edge, the label
+/// towards the centre circle. Both boxes are placed along the same radial line, so they are separated along it.
+/// The label shrinks (`label_scale`) only when the two cannot both fit in the band; then it is still clear of the icon.
+pub fn slice_marks(slices: usize, index: usize, label: (f64, f64)) -> Marks {
+    let a = (90.0 - index as f64 * 360.0 / slices as f64).to_radians();
+    let (dir_x, dir_y) = (a.cos(), a.sin());
+    // Half the box's extent along the radial line: a square of half-size h spans h*(|cos|+|sin|).
+    let icon_half = ICON_SIZE / 2.0 * (dir_x.abs() + dir_y.abs());
+    let unit = (dir_x.abs() * label.0 + dir_y.abs() * label.1) / 2.0;
+    let inner = INNER + MARK_GAP;
+    let outer = OUTER - 8.0 - MARK_GAP; // the unpicked slice edge is OUTER - 8
+    let room = outer - inner - MARK_GAP - 2.0 * icon_half;
+    let label_scale = if unit <= 0.0 || 2.0 * unit <= room { 1.0 } else { (room / (2.0 * unit)).clamp(0.0, 1.0) };
+    let label_r = inner + label_scale * unit;
+    let icon_r = outer - icon_half;
+    Marks {
+        icon: (icon_r * dir_x, icon_r * dir_y),
+        label: (label_r * dir_x, label_r * dir_y),
+        label_scale,
+    }
 }
 
 /// Text under a page-size chip.
@@ -388,20 +423,16 @@ impl WheelView {
             path.setLineWidth(if hot { 3.0 } else { 2.0 });
             path.stroke();
 
-            // Icon on the outer side of the slice, the label below it on the inner side.
-            let mid = (90.0 - i as f64 * step).to_radians();
-            let (dir_x, dir_y) = (mid.cos(), mid.sin());
-            let r = (inner + outer) / 2.0;
-            let icon_r = r + ICON_OFFSET * scale;
-            let icon_at = NSPoint::new(c.x + icon_r * dir_x, c.y + icon_r * dir_y);
-            let label_r = r - LABEL_OFFSET * scale;
-            let label_at = NSPoint::new(c.x + label_r * dir_x, c.y + label_r * dir_y);
+            let label = slice_label(*kind, drag);
+            let marks = slice_marks(n, i, label_box(label));
+            let icon_at = NSPoint::new(c.x + marks.icon.0 * scale, c.y + marks.icon.1 * scale);
+            let label_at = NSPoint::new(c.x + marks.label.0 * scale, c.y + marks.label.1 * scale);
             if pale {
                 icons::draw_ink(*kind, icon_at, ICON_SIZE * scale, MERGE_INK);
             } else {
                 icons::draw(*kind, icon_at, ICON_SIZE * scale);
             }
-            draw_text(slice_label(*kind, drag), label_at, SLICE_TEXT, pale);
+            draw_text(label, label_at, SLICE_TEXT * marks.label_scale, pale);
         }
 
         // Centre circle: the dead zone, white with the name or target inside.
@@ -792,5 +823,32 @@ mod tests {
     fn page_chips_have_their_labels() {
         let labels: Vec<&str> = PAGES.iter().map(|p| page_label(*p)).collect();
         assert_eq!(labels, ["ORIGINAL", "A4", "A5", "A6"]);
+    }
+
+    fn rect_of(center: (f64, f64), size: (f64, f64)) -> (f64, f64, f64, f64) {
+        (center.0 - size.0 / 2.0, center.1 - size.1 / 2.0, center.0 + size.0 / 2.0, center.1 + size.1 / 2.0)
+    }
+
+    fn overlaps(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    }
+
+    #[test]
+    fn icon_and_label_never_overlap_for_any_slice_count_or_label_length() {
+        let mut texts: Vec<String> = ["PNG", "JPEG", "PDF", "SINGLE PDF", "CUTOUT", "MERGE PDF", "AIRDROP", "DOCX", "MOV"]
+            .map(String::from)
+            .to_vec();
+        texts.extend((1..=60).map(|n| "W".repeat(n)));
+        for n in 1..=8 {
+            for i in 0..n {
+                for text in &texts {
+                    let (lw, lh) = label_box(text);
+                    let m = slice_marks(n, i, (lw, lh));
+                    let label = rect_of(m.label, (lw * m.label_scale, lh * m.label_scale));
+                    let icon = rect_of(m.icon, (ICON_SIZE, ICON_SIZE));
+                    assert!(!overlaps(label, icon), "{n} slices, slice {i}, {text:?}: label {label:?} icon {icon:?}");
+                }
+            }
+        }
     }
 }
