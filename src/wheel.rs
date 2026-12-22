@@ -230,6 +230,44 @@ pub fn drop_action(pick: Pick, drag: Drag) -> Action {
     }
 }
 
+/// The hover decision: the open ring, the chip and the slice under the cursor, and what a drop there would pick.
+pub struct Hover {
+    pub ring: Option<(usize, Ring)>,
+    pub chip: Option<Page>,
+    pub hovered: Option<usize>,
+    pub pick: Option<Pick>,
+}
+
+/// Where the cursor is, given the ring that was open before. Pure, so the Wheel and the tests run the same code.
+pub fn hover_step(
+    prev: Option<(usize, Ring)>,
+    center: (f64, f64),
+    targets: &[Kind],
+    drag: Drag,
+    bounds: Option<Bounds>,
+    point: (f64, f64),
+) -> Hover {
+    let n = targets.len();
+    let slice = slice_at(center, point, n);
+    let on_ring = prev.is_some_and(|(_, r)| ring_pick(center, &r, point).is_some() || ring_zone(center, &r, point));
+    let slot = next_ring(prev.map(|p| p.0), slice, on_ring, |i| page_capable(targets[i], drag));
+    let ring = slot.map(|s| match prev {
+        Some((p, r)) if p == s => (s, r),
+        _ => (s, ring_layout(center, s as f64 * 360.0 / n as f64, bounds)),
+    });
+    let chip = ring.and_then(|(_, r)| ring_pick(center, &r, point));
+    let hovered = ring.map(|(s, _)| s).or(slice);
+    let pick = hovered.map(|i| Pick { kind: targets[i], page: chip.unwrap_or(Page::Original) });
+    Hover { ring, chip, hovered, pick }
+}
+
+/// What the drop logic needs from the screen. The Wheel implements it; tests use a fake with the same hover decision.
+pub trait Screen {
+    fn show(&self, center: (f64, f64), targets: &[Kind], title: &str, drag: Drag);
+    fn hover(&self, point: (f64, f64)) -> Option<Pick>;
+    fn hide(&self);
+}
+
 /// `(scale, alpha)` of the pop-in `elapsed` seconds after the wheel opened.
 fn pop(elapsed: f64) -> (f64, f64) {
     let t = (elapsed / POP_SECS).clamp(0.0, 1.0);
@@ -524,25 +562,13 @@ impl Wheel {
     /// Highlight and return what is under `point` (screen coords): the slice, or a page-size chip of the open ring.
     pub fn hover(&self, point: (f64, f64)) -> Option<Pick> {
         let iv = self.view.ivars();
-        let center = self.center.get();
         let targets = iv.targets.borrow();
-        let n = targets.len();
-        let drag = iv.drag.get();
-        let slice = slice_at(center, point, n);
-        let prev = *iv.ring.borrow();
-        let on_ring = prev.is_some_and(|(_, r)| ring_pick(center, &r, point).is_some() || ring_zone(center, &r, point));
-        let slot = next_ring(prev.map(|p| p.0), slice, on_ring, |i| page_capable(targets[i], drag));
-        let ring = slot.map(|s| match prev {
-            Some((p, r)) if p == s => (s, r),
-            _ => (s, ring_layout(center, s as f64 * 360.0 / n as f64, self.bounds.get())),
-        });
-        let chip = ring.and_then(|(_, r)| ring_pick(center, &r, point));
-        let hovered = ring.map(|(s, _)| s).or(slice);
-        *iv.ring.borrow_mut() = ring;
-        iv.chip.set(chip);
-        iv.hovered.set(hovered);
+        let h = hover_step(*iv.ring.borrow(), self.center.get(), &targets, iv.drag.get(), self.bounds.get(), point);
+        *iv.ring.borrow_mut() = h.ring;
+        iv.chip.set(h.chip);
+        iv.hovered.set(h.hovered);
         self.view.setNeedsDisplay(true);
-        hovered.map(|i| Pick { kind: targets[i], page: chip.unwrap_or(Page::Original) })
+        h.pick
     }
 
     /// Hide the wheel.
@@ -571,6 +597,20 @@ impl Wheel {
         let props = NSDictionary::new();
         let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?;
         Some(data.to_vec())
+    }
+}
+
+impl Screen for Wheel {
+    fn show(&self, center: (f64, f64), targets: &[Kind], title: &str, drag: Drag) {
+        Wheel::show(self, center, targets, title, drag);
+    }
+
+    fn hover(&self, point: (f64, f64)) -> Option<Pick> {
+        Wheel::hover(self, point)
+    }
+
+    fn hide(&self) {
+        Wheel::hide(self);
     }
 }
 
