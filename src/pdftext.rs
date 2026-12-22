@@ -25,6 +25,22 @@ pub fn page_count(path: &Path) -> Result<usize, String> {
     })
 }
 
+/// Size in points of every page, in order (the media box, turned pages not swapped back).
+pub fn page_sizes(path: &Path) -> Result<Vec<(f64, f64)>, String> {
+    objc2::rc::autoreleasepool(|_| {
+        let doc = open(path)?;
+        let count: usize = unsafe { msg_send![&*doc, pageCount] };
+        (0..count)
+            .map(|index| {
+                let page: Option<Retained<AnyObject>> = unsafe { msg_send![&*doc, pageAtIndex: index] };
+                let page = page.ok_or_else(|| format!("cannot read page {}", index + 1))?;
+                let bounds: NSRect = unsafe { msg_send![&*page, boundsForBox: 0isize] };
+                Ok((bounds.size.width, bounds.size.height))
+            })
+            .collect()
+    })
+}
+
 fn open(path: &Path) -> Result<Retained<AnyObject>, String> {
     let class = AnyClass::get(c"PDFDocument").ok_or("PDFKit is not available")?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));

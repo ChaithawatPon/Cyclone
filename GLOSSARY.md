@@ -25,11 +25,27 @@ Holding Shift while dragging a Source file in Finder. It is the only way to open
 _Avoid_: Summon, trigger
 
 **Image**:
-A Source file in PNG or JPEG.
+A Source file that is a picture. PNG and JPEG convert to other formats; HEIC, WebP, TIFF, GIF and BMP can only be merged.
 
 **Document**:
 A Source file in DOCX, XLSX or PPTX. Its only slice is PDF. A PDF is a Source file too: its slices are TXT, DOCX, JPEG and PNG, and PPTX when LibreOffice is installed.
 _Avoid_: Office file
+
+**Single PDF**:
+The PDF slice when two or more pictures are dragged: one PDF per picture. With one file the same slice reads `PDF`.
+_Avoid_: Separate PDFs, single page PDF
+
+**Page ring**:
+The outer circles that open while the cursor rests on Merge PDF or an image's PDF slice. It offers the Page sizes.
+_Avoid_: Sub-wheel, second wheel, outer slices
+
+**Page size**:
+The paper a picture is put on: Original (the picture's own shape), A4, A5 or A6. It is not a Slice: a Slice picks what to make, a Page size only picks its paper.
+_Avoid_: Format, paper slice
+
+**Merge PDF**:
+The slice offered when two or more Source files are all images. It writes one PDF, one page per picture, in file-name order (not drag order: Finder does not keep click order; numbers compare as numbers), named after the first picture in that order (`name-merged.pdf`). Not a file type.
+_Avoid_: Combine, join, PDF merge
 
 **Cutout**:
 The slice on a PNG or JPEG that removes the background. It is not a file type: it writes `name cutout.png`, a PNG with a transparent background, next to the Source file. Hidden on macOS 13.

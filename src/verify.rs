@@ -27,7 +27,7 @@ pub fn verify(path: &Path, kind: Kind) -> Result<(), String> {
         return Err("the file is empty".into());
     }
     match kind {
-        Kind::Pdf => match pdftext::page_count(path)? {
+        Kind::Pdf | Kind::MergePdf => match pdftext::page_count(path)? {
             0 => Err("the PDF has no pages".into()),
             _ => Ok(()),
         },

@@ -19,8 +19,9 @@ pub fn send(files: &[PathBuf]) {
     // Opening each file makes macOS ask for access to a protected folder (Desktop, Documents, Downloads).
     // The sharing service only checks access and never asks, so without this it just says no.
     for file in files {
-        if let Err(e) = std::fs::File::open(file) {
-            eprintln!("AirDrop cannot read {}: {e}", file.display());
+        // Reading it all also downloads an iCloud placeholder.
+        if let Err(e) = crate::local::ensure_local(file) {
+            eprintln!("AirDrop: {e}");
             notify::show(
                 "Cyclone: cannot read the file",
                 "Allow Cyclone in System Settings > Privacy & Security > Files and Folders, then try again.",

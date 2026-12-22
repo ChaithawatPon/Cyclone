@@ -64,6 +64,7 @@ fn name_with_ext(stem: &std::ffi::OsStr, ext: &str) -> std::ffi::OsString {
 
 /// Convert `src` to `target`. Returns the path of the new file.
 pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String> {
+    crate::local::ensure_local(src)?;
     // A relative name starting with `-` would be read as a flag by the backends.
     let dashed;
     let src = if src.is_relative() && src.to_string_lossy().starts_with('-') {
@@ -372,12 +373,12 @@ fn finish(result: std::io::Result<std::process::Output>, name: &str) -> Result<(
 pub(crate) const TINY_PNG_FOR_TESTS: [u8; 67] = tests::TINY_PNG;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::verify;
 
     /// 1x1 PNG
-    pub(super) const TINY_PNG: [u8; 67] = [
+    pub(crate) const TINY_PNG: [u8; 67] = [
             0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
             0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f,
             0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
