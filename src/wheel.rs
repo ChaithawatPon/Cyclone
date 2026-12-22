@@ -12,13 +12,14 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBezierPath, NSColor, NSFont, NSFontAttributeName,
+    NSBackingStoreType, NSBezierPath, NSBitmapImageFileType, NSColor, NSFont, NSFontAttributeName,
     NSForegroundColorAttributeName, NSPanel, NSStringDrawing, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString, NSTimer};
 
 use crate::formats::Kind;
+use crate::icons;
 
 /// Inside this radius the cursor picks no slice (dead zone).
 pub const INNER: f64 = 52.0;
@@ -32,6 +33,10 @@ const HALF: f64 = OUTER + MARGIN;
 const POP_SECS: f64 = 0.12;
 /// The pulse ring lasts this long, in seconds.
 const PULSE_SECS: f64 = 0.35;
+/// Icon size in points, and how far its centre sits outside / the label inside the slice middle.
+const ICON_SIZE: f64 = 26.0;
+const ICON_OFFSET: f64 = 18.0;
+const LABEL_OFFSET: f64 = 20.0;
 /// Popup-menu window level, above normal and floating windows.
 const POPUP_LEVEL: isize = 101;
 
@@ -153,9 +158,14 @@ impl WheelView {
             path.setLineWidth(if hot { 3.0 } else { 2.0 });
             path.stroke();
 
+            // Icon on the outer side of the slice, the label below it on the inner side.
             let mid = (90.0 - i as f64 * step).to_radians();
+            let (dir_x, dir_y) = (mid.cos(), mid.sin());
             let r = (inner + outer) / 2.0;
-            draw_text(kind.label(), NSPoint::new(c.x + r * mid.cos(), c.y + r * mid.sin()), 14.0);
+            let icon_r = r + ICON_OFFSET * scale;
+            icons::draw(*kind, NSPoint::new(c.x + icon_r * dir_x, c.y + icon_r * dir_y), ICON_SIZE * scale);
+            let label_r = r - LABEL_OFFSET * scale;
+            draw_text(kind.label(), NSPoint::new(c.x + label_r * dir_x, c.y + label_r * dir_y), 10.0);
         }
 
         if let Some((radius, alpha)) = pulse(elapsed) {
@@ -285,6 +295,23 @@ impl Wheel {
     /// Hide the wheel.
     pub fn hide(&self) {
         self.panel.orderOut(None);
+    }
+
+    /// Offscreen render for the examples: draws the wheel fully popped in (no timer, panel never
+    /// ordered front) and returns it as PNG bytes.
+    #[allow(dead_code)]
+    pub fn snapshot_png(&self, targets: &[Kind], title: &str, hovered: Option<usize>) -> Option<Vec<u8>> {
+        let iv = self.view.ivars();
+        *iv.targets.borrow_mut() = targets.to_vec();
+        *iv.title.borrow_mut() = title.to_string();
+        iv.hovered.set(hovered);
+        iv.shown_at.set(None); // no pop-in, no pulse
+        let bounds = self.view.bounds();
+        let rep = self.view.bitmapImageRepForCachingDisplayInRect(bounds)?;
+        self.view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+        let props = NSDictionary::new();
+        let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?;
+        Some(data.to_vec())
     }
 }
 

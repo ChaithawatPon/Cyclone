@@ -6,6 +6,7 @@ mod cli;
 mod convert;
 mod data;
 mod formats;
+mod icons;
 mod monitor;
 mod notify;
 mod pdftext;
