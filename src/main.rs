@@ -7,6 +7,7 @@ mod convert;
 mod data;
 mod formats;
 mod icons;
+mod local;
 mod monitor;
 mod notify;
 mod pdfmake;

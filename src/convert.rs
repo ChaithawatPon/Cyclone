@@ -64,6 +64,7 @@ fn name_with_ext(stem: &std::ffi::OsStr, ext: &str) -> std::ffi::OsString {
 
 /// Convert `src` to `target`. Returns the path of the new file.
 pub fn convert(src: &Path, target: Kind, tools: Tools) -> Result<PathBuf, String> {
+    crate::local::ensure_local(src)?;
     // A relative name starting with `-` would be read as a flag by the backends.
     let dashed;
     let src = if src.is_relative() && src.to_string_lossy().starts_with('-') {

@@ -148,6 +148,9 @@ pub fn write_pdf(images: &[PathBuf], size: PageSize, out: &Path) -> Result<(), S
     if images.is_empty() {
         return Err("no pictures to put in a PDF".into());
     }
+    for image in images {
+        crate::local::ensure_local(image)?;
+    }
     let pictures = load(images)?;
     // Worker threads have no autorelease pool; the objects made while drawing are freed when this one ends.
     let result = objc2::rc::autoreleasepool(|_| draw(&pictures, size, out));
