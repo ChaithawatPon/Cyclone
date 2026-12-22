@@ -16,7 +16,7 @@ pub enum DragEvent {
     Drop { point: (f64, f64), files: Vec<PathBuf> },
 }
 
-/// One raw input, already read from AppKit. `files` are the supported files on the drag pasteboard.
+/// One raw input, already read from AppKit. `files` are the files on the drag pasteboard.
 #[derive(Debug)]
 pub enum Input {
     Down { point: (f64, f64) },
@@ -90,7 +90,7 @@ impl Machine {
         }
     }
 
-    // Only file drags open the wheel; with no supported files there is nothing to convert.
+    // Only file drags open the wheel. Any file counts: AirDrop takes types Cyclone cannot convert.
     fn activate(&mut self, point: (f64, f64)) -> Option<DragEvent> {
         if self.files.is_empty() {
             return None;
@@ -184,9 +184,8 @@ fn drag_pasteboard() -> objc2::rc::Retained<objc2_app_kit::NSPasteboard> {
     objc2_app_kit::NSPasteboard::pasteboardWithName(unsafe { objc2_app_kit::NSPasteboardNameDrag })
 }
 
-/// Supported files on the `drag` pasteboard, only if it changed since mouse-down (else it is a stale earlier drag).
+/// Files on the `drag` pasteboard, only if it changed since mouse-down (else it is a stale earlier drag).
 fn drag_files(baseline: isize) -> Vec<PathBuf> {
-    use crate::formats::Kind;
     use objc2_app_kit::NSPasteboardTypeFileURL;
     use objc2_foundation::NSURL;
     let pb = drag_pasteboard();
@@ -199,7 +198,6 @@ fn drag_files(baseline: isize) -> Vec<PathBuf> {
         .filter_map(|item| item.stringForType(unsafe { NSPasteboardTypeFileURL }))
         .filter_map(|s| NSURL::URLWithString(&s)?.path())
         .map(|p| PathBuf::from(p.to_string()))
-        .filter(|p| Kind::from_path(p).is_some())
         .collect()
 }
 

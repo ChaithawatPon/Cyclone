@@ -49,7 +49,7 @@ fn main() {
         std::fs::create_dir_all(&dir).expect("create WHEEL_PNG_DIR");
         let mut wheels: Vec<(String, Vec<Kind>, &str)> = sources
             .iter()
-            .map(|(kind, name)| (format!("from-{}", kind.extension()), kind.targets(all_tools), *name))
+            .map(|(kind, name)| (format!("from-{}", kind.extension()), formats::wheel_slices(&[name.into()], all_tools), *name))
             .collect();
         // Cutout and AirDrop are not file-type targets, so they get their own wheel.
         wheels.push(("special".to_string(), vec![Kind::Cutout, Kind::AirDrop], "slices"));

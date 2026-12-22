@@ -36,7 +36,7 @@ const PULSE_SECS: f64 = 0.35;
 /// Icon size in points, and how far its centre sits outside / the label inside the slice middle.
 const ICON_SIZE: f64 = 26.0;
 const ICON_OFFSET: f64 = 18.0;
-const LABEL_OFFSET: f64 = 20.0;
+const LABEL_OFFSET: f64 = 16.0;
 /// Popup-menu window level, above normal and floating windows.
 const POPUP_LEVEL: isize = 101;
 

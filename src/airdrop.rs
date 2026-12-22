@@ -13,7 +13,9 @@ use crate::notify;
 pub fn send(files: &[PathBuf]) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     // An Accessory app is never frontmost, so without this the AirDrop window opens behind other apps.
-    NSApplication::sharedApplication(mtm).activate();
+    // Not `activate()`: that one needs macOS 14 and the app supports 13.
+    #[allow(deprecated)]
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
     let urls: Vec<_> = files
         .iter()
         .map(|f| NSURL::fileURLWithPath(&NSString::from_str(&f.to_string_lossy())))
