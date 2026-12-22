@@ -16,6 +16,18 @@ pub fn send(files: &[PathBuf]) {
     // Not `activate()`: that one needs macOS 14 and the app supports 13.
     #[allow(deprecated)]
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    // Opening each file makes macOS ask for access to a protected folder (Desktop, Documents, Downloads).
+    // The sharing service only checks access and never asks, so without this it just says no.
+    for file in files {
+        if let Err(e) = std::fs::File::open(file) {
+            eprintln!("AirDrop cannot read {}: {e}", file.display());
+            notify::show(
+                "Cyclone: cannot read the file",
+                "Allow Cyclone in System Settings > Privacy & Security > Files and Folders, then try again.",
+            );
+            return;
+        }
+    }
     let urls: Vec<_> = files
         .iter()
         .map(|f| NSURL::fileURLWithPath(&NSString::from_str(&f.to_string_lossy())))
