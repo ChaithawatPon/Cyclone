@@ -18,6 +18,8 @@ It started as a Swift/AppKit app called DragDrop. The Swift code was removed onc
 
 Images (PNG, JPEG) convert to each other and to PDF through `/usr/bin/sips`. A Cutout slice on an image removes the background through the Vision framework (macOS 14 or newer, hidden on macOS 13) and writes `name cutout.png`. Text files (TXT, RTF, HTML) convert to each other and to DOCX through `textutil`. DOCX also converts to RTF, TXT and HTML. CSV and JSON convert to each other in plain Rust. A PDF converts to JPEG or PNG through PDFKit (150 DPI; one page gives `name.jpg` or `name.png`, more pages give a folder `name/` of `page-01.jpg`, `page-02.jpg`...), and to TXT and DOCX through PDFKit text (DOCX built with `textutil`; flowing paragraphs, no layout or pictures; a scan with no text gives an error). Optional tools, installed by the user with brew and only detected by Cyclone: LibreOffice (every PDF output from DOCX, XLSX, PPTX, TXT, RTF, HTML; ODT, ODP, CSV from XLSX, PDF to PPTX, one slide per page), `pandoc` (Markdown), `ffmpeg` (MP3, M4A, WAV, MP4, MOV). A slice that needs a missing tool is hidden. A file's own format is never shown as a slice.
 
+An AirDrop slice is always last on the Wheel and is offered for every drag, including files Cyclone cannot convert. It sends all dragged files by AirDrop at once instead of converting them.
+
 Out of scope: TIFF, BMP, ODS, shrinking or compressing files, Intel Macs, notarization, the App Store.
 
 ## Decisions already made

@@ -42,3 +42,7 @@ _Avoid_: Output folder, album
 **Optional tool**:
 A program the user installs with brew (LibreOffice, ffmpeg, pandoc). Cyclone only detects it. A Slice that needs a missing Optional tool is hidden.
 _Avoid_: Plugin, dependency
+
+**AirDrop slice**:
+The last Slice on the Wheel, offered for every drag. Dropping on it sends all dragged files by AirDrop instead of converting them. It is not a file type, and it is never cut to fit the Wheel.
+_Avoid_: Share button, send slice

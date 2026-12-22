@@ -45,6 +45,8 @@ pub fn verify(path: &Path, kind: Kind) -> Result<(), String> {
         Kind::Json => data::json_to_csv(&text_file(path)?).map(|_| ()),
         Kind::Md => text_file(path).map(|_| ()),
         Kind::Mp3 | Kind::M4a | Kind::Wav | Kind::Mp4 | Kind::Mov => decode_all(path),
+        // Not a file type: AirDrop writes nothing to check.
+        Kind::AirDrop => Ok(()),
     }
 }
 

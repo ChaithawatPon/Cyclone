@@ -1,6 +1,7 @@
 //! Cyclone: hold Shift while dragging a file in Finder, drop it on a wheel slice to convert it.
 
 mod access;
+mod airdrop;
 mod cli;
 mod convert;
 mod data;
@@ -89,10 +90,8 @@ fn main() {
         let wheel = wheel.clone();
         move |event| match event {
             DragEvent::Start { point, files } => {
-                // No slices (a needed tool is missing) shows nothing, and Drop picks nothing.
-                // Only slices that fit every dragged file, so a multi-file drop converts them all.
-                let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
-                let targets = formats::common_targets(&kinds, tools);
+                // No files shows nothing. AirDrop is always offered for a drag, so the list is never empty then.
+                let targets = formats::wheel_slices(&files, tools);
                 if !targets.is_empty() {
                     wheel.show(point, &targets, &wheel::title_for(&files));
                 }
@@ -104,7 +103,10 @@ fn main() {
             DragEvent::Drop { point, files } => {
                 let picked = wheel.hover(point);
                 wheel.hide();
-                if let Some(target) = picked {
+                if picked == Some(Kind::AirDrop) {
+                    // Main thread: the sharing service needs it, and the conversion thread must not wait on it.
+                    airdrop::send(&files);
+                } else if let Some(target) = picked {
                     // One thread, files in order: two files can map to the same output name, which must not race.
                     // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.
                     std::thread::spawn(move || {

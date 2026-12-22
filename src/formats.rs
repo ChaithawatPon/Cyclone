@@ -1,7 +1,7 @@
 //! File kinds Cyclone understands and which targets each one offers on the wheel.
 
 use crate::tools::Tools;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Most slices the wheel shows. More would be too small to hit.
 pub const MAX_SLICES: usize = 8;
@@ -29,6 +29,8 @@ pub enum Kind {
     Mov,
     /// Not a file type: the "remove the background" slice on a picture. It writes a PNG.
     Cutout,
+    /// Not a file type: sends the dragged files by AirDrop. It converts nothing.
+    AirDrop,
 }
 
 impl Kind {
@@ -80,6 +82,7 @@ impl Kind {
             Kind::Mp4 => "mp4",
             Kind::Mov => "mov",
             Kind::Cutout => "png",
+            Kind::AirDrop => "",
         }
     }
 
@@ -105,6 +108,7 @@ impl Kind {
             Kind::Mp4 => "MP4",
             Kind::Mov => "MOV",
             Kind::Cutout => "CUTOUT",
+            Kind::AirDrop => "AIRDROP",
         }
     }
 
@@ -113,25 +117,26 @@ impl Kind {
     pub fn hue(self) -> u32 {
         match self {
             Kind::Pdf => 0,
-            Kind::Pptx => 18,
-            Kind::Odp => 36,
-            Kind::Html => 54,
-            Kind::Json => 72,
-            Kind::Csv => 90,
-            Kind::Xlsx => 108,
-            Kind::M4a => 126,
-            Kind::Mp3 => 144,
-            Kind::Png => 162,
-            Kind::Jpeg => 180,
-            Kind::Docx => 198,
-            Kind::Odt => 216,
-            Kind::Rtf => 234,
-            Kind::Txt => 252,
-            Kind::Md => 270,
-            Kind::Mp4 => 288,
-            Kind::Mov => 306,
-            Kind::Wav => 324,
-            Kind::Cutout => 342,
+            Kind::Pptx => 17,
+            Kind::Odp => 34,
+            Kind::Html => 51,
+            Kind::Json => 68,
+            Kind::Csv => 85,
+            Kind::Xlsx => 102,
+            Kind::M4a => 119,
+            Kind::Mp3 => 136,
+            Kind::Png => 153,
+            Kind::Jpeg => 170,
+            Kind::Docx => 187,
+            Kind::Odt => 204,
+            Kind::Rtf => 221,
+            Kind::Txt => 238,
+            Kind::Md => 255,
+            Kind::Mp4 => 272,
+            Kind::Mov => 289,
+            Kind::Wav => 306,
+            Kind::Cutout => 323,
+            Kind::AirDrop => 340,
         }
     }
 
@@ -218,11 +223,24 @@ pub fn common_targets(kinds: &[Kind], tools: Tools) -> Vec<Kind> {
     out
 }
 
+/// Every slice the Wheel shows for a drag: the shared conversions, then AirDrop last. AirDrop is offered for
+/// any non-empty drag, even one Cyclone cannot convert. Conversions are cut to make room; AirDrop never is.
+pub fn wheel_slices(files: &[PathBuf], tools: Tools) -> Vec<Kind> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
+    let mut out = common_targets(&kinds, tools);
+    out.truncate(MAX_SLICES - 1);
+    out.push(Kind::AirDrop);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 20] = [
+    const ALL: [Kind; 21] = [
         Kind::Png,
         Kind::Jpeg,
         Kind::Docx,
@@ -243,6 +261,7 @@ mod tests {
         Kind::Mp4,
         Kind::Mov,
         Kind::Cutout,
+        Kind::AirDrop,
     ];
     const EVERYTHING: Tools = Tools { libreoffice: true, ffmpeg: true, pandoc: true, cutout: true };
 
@@ -336,6 +355,27 @@ mod tests {
         assert!(!Kind::Md.targets(Tools { pandoc: true, ..Tools::default() }).contains(&Kind::Pdf));
         assert!(Kind::Md.targets(EVERYTHING).contains(&Kind::Pdf));
         assert!(Kind::Mp4.targets(Tools { ffmpeg: true, ..Tools::default() }).contains(&Kind::Mp3));
+    }
+
+    #[test]
+    fn wheel_slices_add_airdrop_last_to_any_drag() {
+        let t = Tools::default();
+        assert_eq!(wheel_slices(&[PathBuf::from("a.xyz")], t), vec![Kind::AirDrop]);
+        assert_eq!(wheel_slices(&[PathBuf::from("a.png")], t), vec![Kind::Jpeg, Kind::Pdf, Kind::AirDrop]);
+        assert_eq!(wheel_slices(&[PathBuf::from("a.png"), PathBuf::from("b.csv")], t), vec![Kind::AirDrop]);
+        assert!(wheel_slices(&[], t).is_empty());
+    }
+
+    #[test]
+    fn wheel_slices_cap_cuts_conversions_never_airdrop() {
+        for k in ALL {
+            let files = [PathBuf::from(format!("a.{}", k.extension()))];
+            for tools in [Tools::default(), EVERYTHING] {
+                let s = wheel_slices(&files, tools);
+                assert!(s.len() <= MAX_SLICES, "{k:?} gives {} slices", s.len());
+                assert_eq!(s.last(), Some(&Kind::AirDrop));
+            }
+        }
     }
 
     #[test]
