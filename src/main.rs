@@ -6,6 +6,7 @@ mod cli;
 mod convert;
 mod data;
 mod formats;
+mod icon_art;
 mod icons;
 mod local;
 mod monitor;

@@ -6,6 +6,8 @@
 mod formats;
 #[path = "../src/cutout.rs"]
 mod cutout;
+#[path = "../src/icon_art.rs"]
+mod icon_art;
 #[path = "../src/icons.rs"]
 mod icons;
 #[path = "../src/tools.rs"]

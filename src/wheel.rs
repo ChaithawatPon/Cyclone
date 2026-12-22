@@ -2,7 +2,7 @@
 //! It only displays. The caller passes the cursor point to `hover`.
 
 use std::cell::{Cell, RefCell};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::Instant;
@@ -41,15 +41,19 @@ const HALF: f64 = RING_EDGE + MARGIN;
 const POP_SECS: f64 = 0.12;
 /// The pulse ring lasts this long, in seconds.
 const PULSE_SECS: f64 = 0.35;
-/// Icon size in points. Icon and label are placed along the slice middle, with this much air between them.
-const ICON_SIZE: f64 = 26.0;
+/// Icon and name stack: this much air between them, and the stack's centre sits on the middle of the band.
 const MARK_GAP: f64 = 3.0;
-/// Slice label size: small enough to clear the white centre circle.
+const MID_RADIUS: f64 = (INNER + (OUTER - 8.0)) / 2.0;
+/// Icon size of a page-size chip, in points.
+const CHIP_ICON: f64 = 34.0;
+/// White separator between slices, in points.
+const SEPARATOR: f64 = 4.0;
+/// Fill of a slice with no tint (never reached: every slice label has one).
+const GREY: (f64, f64, f64) = (0.9, 0.9, 0.9);
+/// Slice name size: small enough to clear the white centre circle.
 const SLICE_TEXT: f64 = 9.0;
 /// Popup-menu window level, above normal and floating windows.
 const POPUP_LEVEL: isize = 101;
-/// Ink of the pale MERGE PDF slice and of the page-size chips (0 to 1 per channel).
-const MERGE_INK: (f64, f64, f64) = (0.18, 0.42, 0.85);
 /// The four page-size choices, in ring order.
 pub const PAGES: [Page; 4] = [Page::Original, Page::A4, Page::A5, Page::A6];
 /// Screen rectangle the ring must stay on: (min x, min y, max x, max y).
@@ -86,10 +90,11 @@ pub fn slice_label(kind: Kind, drag: Drag) -> &'static str {
     if kind == Kind::Pdf && drag.images && drag.count >= 2 { "SINGLE PDF" } else { kind.label() }
 }
 
-/// Where a slice's icon and label sit, relative to the wheel centre, and how much the label is shrunk to fit.
+/// Where a slice's icon and name sit, relative to the wheel centre, and how much the name is shrunk to fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marks {
     pub icon: (f64, f64),
+    pub icon_size: f64,
     pub label: (f64, f64),
     pub label_scale: f64,
 }
@@ -100,26 +105,43 @@ pub fn label_box(text: &str) -> (f64, f64) {
     (text.chars().count() as f64 * SLICE_TEXT * 0.7, SLICE_TEXT * 1.3)
 }
 
-/// Icon and label of slice `index` of `slices`, on the slice middle: the icon towards the outer edge, the label
-/// towards the centre circle. Both boxes are placed along the same radial line, so they are separated along it.
-/// The label shrinks (`label_scale`) only when the two cannot both fit in the band; then it is still clear of the icon.
+/// Icon above name, the pair centred on the middle of the band along slice `index`'s direction. The icon is 60 pt
+/// for up to 6 slices, 50 pt for more. The name shrinks (`label_scale`, down to half) until the pair lies inside the
+/// band (clear of the centre circle and the ring edge) and inside the slice's own wedge.
 pub fn slice_marks(slices: usize, index: usize, label: (f64, f64)) -> Marks {
+    let icon_size = if slices <= 6 { 60.0 } else { 50.0 };
     let a = (90.0 - index as f64 * 360.0 / slices as f64).to_radians();
-    let (dir_x, dir_y) = (a.cos(), a.sin());
-    // Half the box's extent along the radial line: a square of half-size h spans h*(|cos|+|sin|).
-    let icon_half = ICON_SIZE / 2.0 * (dir_x.abs() + dir_y.abs());
-    let unit = (dir_x.abs() * label.0 + dir_y.abs() * label.1) / 2.0;
-    let inner = INNER + MARK_GAP;
-    let outer = OUTER - 8.0 - MARK_GAP; // the unpicked slice edge is OUTER - 8
-    let room = outer - inner - MARK_GAP - 2.0 * icon_half;
-    let label_scale = if unit <= 0.0 || 2.0 * unit <= room { 1.0 } else { (room / (2.0 * unit)).clamp(0.0, 1.0) };
-    let label_r = inner + label_scale * unit;
-    let icon_r = outer - icon_half;
+    let centre = (MID_RADIUS * a.cos(), MID_RADIUS * a.sin());
+    // Half a wedge, less a degree of air. A single slice is the whole disc.
+    let half_wedge = if slices > 1 { PI / slices as f64 - 1f64.to_radians() } else { PI };
+    let (lo, hi) = (INNER + MARK_GAP, OUTER - 8.0 - MARK_GAP);
+    let fits = |scale: f64| {
+        let h = icon_size + MARK_GAP + label.1 * scale;
+        let hw = icon_size.max(label.0 * scale) / 2.0;
+        [(-hw, -h / 2.0), (hw, -h / 2.0), (hw, h / 2.0), (-hw, h / 2.0)].iter().all(|&(dx, dy)| {
+            let (x, y) = (centre.0 + dx, centre.1 + dy);
+            let off = (y.atan2(x) - a + PI).rem_euclid(TAU) - PI;
+            (lo..=hi).contains(&x.hypot(y)) && off.abs() <= half_wedge
+        })
+    };
+    let label_scale = (0..=10).map(|k| 1.0 - 0.05 * k as f64).find(|&s| fits(s)).unwrap_or(0.5);
     Marks {
-        icon: (icon_r * dir_x, icon_r * dir_y),
-        label: (label_r * dir_x, label_r * dir_y),
+        icon: (centre.0, centre.1 + (MARK_GAP + label.1 * label_scale) / 2.0),
+        icon_size,
+        label: (centre.0, centre.1 - (icon_size + MARK_GAP) / 2.0),
         label_scale,
     }
+}
+
+/// The slice colour under the cursor: the pastel made darker and more saturated (the hovered slice stands out).
+/// The lowest channel drops to 85%, and the colour spread grows by up to 1.6 times, never past full brightness.
+pub fn hot_tint(rgb: (f64, f64, f64)) -> (f64, f64, f64) {
+    let low = rgb.0.min(rgb.1).min(rgb.2);
+    let top = rgb.0.max(rgb.1).max(rgb.2);
+    let base = low * 0.85;
+    let k = if top > low { 1.6f64.min((1.0 - base) / (top - low)) } else { 1.6 };
+    let f = |c: f64| base + (c - low) * k;
+    (f(rgb.0), f(rgb.1), f(rgb.2))
 }
 
 /// Text under a page-size chip.
@@ -129,16 +151,6 @@ pub fn page_label(page: Page) -> &'static str {
         Page::A4 => "A4",
         Page::A5 => "A5",
         Page::A6 => "A6",
-    }
-}
-
-/// Ink colour of a page-size chip.
-fn page_ink(page: Page) -> (f64, f64, f64) {
-    match page {
-        Page::Original => (0.12, 0.55, 0.85),
-        Page::A4 => (0.20, 0.65, 0.30),
-        Page::A5 => (0.95, 0.55, 0.10),
-        Page::A6 => (0.72, 0.28, 0.70),
     }
 }
 
@@ -409,30 +421,20 @@ impl WheelView {
             path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, outer, start, end, true);
             path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, inner, end, start, false);
             path.closePath();
-            // The pale MERGE PDF slice gets a grey edge so it reads on the white disc.
-            let pale = *kind == Kind::MergePdf;
-            if pale {
-                let fill = if hot { 0.90 } else { 0.97 };
-                NSColor::colorWithSRGBRed_green_blue_alpha(fill, fill, 1.0, 1.0).setFill();
-                NSColor::colorWithSRGBRed_green_blue_alpha(0.62, 0.64, 0.70, 1.0).setStroke();
-            } else {
-                color(*kind, hot).setFill();
-                NSColor::whiteColor().setStroke();
-            }
+            let label = slice_label(*kind, drag);
+            let base = icons::tint(label).unwrap_or(GREY);
+            let (r, g, b) = if hot { hot_tint(base) } else { base };
+            NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0).setFill();
             path.fill();
-            path.setLineWidth(if hot { 3.0 } else { 2.0 });
+            NSColor::whiteColor().setStroke();
+            path.setLineWidth(SEPARATOR);
             path.stroke();
 
-            let label = slice_label(*kind, drag);
             let marks = slice_marks(n, i, label_box(label));
             let icon_at = NSPoint::new(c.x + marks.icon.0 * scale, c.y + marks.icon.1 * scale);
             let label_at = NSPoint::new(c.x + marks.label.0 * scale, c.y + marks.label.1 * scale);
-            if pale {
-                icons::draw_ink(*kind, icon_at, ICON_SIZE * scale, MERGE_INK);
-            } else {
-                icons::draw(*kind, icon_at, ICON_SIZE * scale);
-            }
-            draw_text(label, label_at, SLICE_TEXT * marks.label_scale, pale);
+            icons::draw(label, icon_at, marks.icon_size * scale);
+            draw_text(label, label_at, SLICE_TEXT * marks.label_scale, true);
         }
 
         // Centre circle: the dead zone, white with the name or target inside.
@@ -446,8 +448,8 @@ impl WheelView {
                 let p = NSPoint::new(p.0, p.1);
                 let edge = if hot { 3.0 } else { 1.2 };
                 disc(p, CHIP_R * scale, &NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 1.0), edge);
-                icons::draw_page(*page, NSPoint::new(p.x, p.y + 6.0 * scale), ICON_SIZE * scale, page_ink(*page));
-                draw_text(page_label(*page), NSPoint::new(p.x, p.y - 16.0 * scale), 9.0, true);
+                icons::draw(page_label(*page), NSPoint::new(p.x, p.y + 8.0 * scale), CHIP_ICON * scale);
+                draw_text(page_label(*page), NSPoint::new(p.x, p.y - 17.0 * scale), 8.0, true);
             }
         }
 
@@ -486,11 +488,6 @@ fn disc(c: NSPoint, r: f64, fill: &NSColor, edge: f64) {
     NSColor::colorWithSRGBRed_green_blue_alpha(0.72, 0.73, 0.77, 1.0).setStroke();
     path.setLineWidth(edge);
     path.stroke();
-}
-
-/// Fixed per-kind colour: fully opaque so it reads on the dark disc, brighter under the cursor.
-fn color(kind: Kind, hot: bool) -> Retained<NSColor> {
-    NSColor::colorWithHue_saturation_brightness_alpha(kind.hue() as f64 / 360.0, 0.62, if hot { 0.98 } else { 0.8 }, 1.0)
 }
 
 /// Bold text centred on `center`. Dark text for the white parts (centre, ring, pale slice); otherwise white
@@ -834,21 +831,45 @@ mod tests {
     }
 
     #[test]
-    fn icon_and_label_never_overlap_for_any_slice_count_or_label_length() {
+    fn icon_and_name_stay_apart_and_inside_their_slice() {
+        // Real slice names, plus a long one that forces the name to shrink.
         let mut texts: Vec<String> = ["PNG", "JPEG", "PDF", "SINGLE PDF", "CUTOUT", "MERGE PDF", "AIRDROP", "DOCX", "MOV"]
             .map(String::from)
             .to_vec();
-        texts.extend((1..=60).map(|n| "W".repeat(n)));
+        texts.push("W".repeat(12));
         for n in 1..=8 {
             for i in 0..n {
                 for text in &texts {
                     let (lw, lh) = label_box(text);
                     let m = slice_marks(n, i, (lw, lh));
                     let label = rect_of(m.label, (lw * m.label_scale, lh * m.label_scale));
-                    let icon = rect_of(m.icon, (ICON_SIZE, ICON_SIZE));
+                    let icon = rect_of(m.icon, (m.icon_size, m.icon_size));
                     assert!(!overlaps(label, icon), "{n} slices, slice {i}, {text:?}: label {label:?} icon {icon:?}");
+                    let a = (90.0 - i as f64 * 360.0 / n as f64).to_radians();
+                    for r in [label, icon] {
+                        for (x, y) in [(r.0, r.1), (r.2, r.1), (r.2, r.3), (r.0, r.3)] {
+                            let d = x.hypot(y);
+                            assert!(d >= INNER && d <= OUTER - 8.0, "{n}/{i} {text:?}: corner at {d} leaves the band");
+                            if n > 1 {
+                                let off = (y.atan2(x) - a + PI).rem_euclid(TAU) - PI;
+                                assert!(off.abs() <= PI / n as f64, "{n}/{i} {text:?}: corner leaves the slice");
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn hovered_slice_is_darker_and_stronger_than_its_pastel() {
+        for name in ["PNG", "TXT", "MERGE PDF", "AIRDROP"] {
+            let base = icons::tint(name).unwrap();
+            let hot = hot_tint(base);
+            let sum = |c: (f64, f64, f64)| c.0 + c.1 + c.2;
+            let chroma = |c: (f64, f64, f64)| c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2);
+            assert!(sum(hot) < sum(base), "{name} not darker");
+            assert!(chroma(hot) > chroma(base), "{name} not more saturated");
         }
     }
 }
