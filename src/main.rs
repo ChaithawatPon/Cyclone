@@ -31,6 +31,16 @@ use objc2_foundation::{NSTimer, ns_string};
 /// How often to look for a change of the Accessibility permission, in seconds.
 const TRUST_POLL_SECS: f64 = 2.0;
 
+/// The PDF page size for a ring choice.
+fn page_size(page: icons::Page) -> pdfmake::PageSize {
+    match page {
+        icons::Page::Original => pdfmake::PageSize::Original,
+        icons::Page::A4 => pdfmake::PageSize::A4,
+        icons::Page::A5 => pdfmake::PageSize::A5,
+        icons::Page::A6 => pdfmake::PageSize::A6,
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if cli::is_command(&args) {
@@ -95,7 +105,7 @@ fn main() {
                 // No files shows nothing. AirDrop is always offered for a drag, so the list is never empty then.
                 let targets = formats::wheel_slices(&files, tools);
                 if !targets.is_empty() {
-                    wheel.show(point, &targets, &wheel::title_for(&files));
+                    wheel.show(point, &targets, &wheel::title_for(&files), wheel::Drag::of(&files));
                 }
             }
             DragEvent::Move { point } => {
@@ -103,15 +113,18 @@ fn main() {
             }
             DragEvent::Cancel => wheel.hide(),
             DragEvent::Drop { point, files } => {
+                let drag = wheel::Drag::of(&files);
                 let picked = wheel.hover(point);
                 wheel.hide();
-                if picked == Some(Kind::AirDrop) {
-                    // Main thread: the sharing service needs it, and the conversion thread must not wait on it.
-                    airdrop::send(&files);
-                } else if picked == Some(Kind::MergePdf) {
+                match picked.map(|pick| wheel::drop_action(pick, drag)) {
+                    Some(wheel::Action::AirDrop) => {
+                        // Main thread: the sharing service needs it, and the conversion thread must not wait on it.
+                        airdrop::send(&files);
+                    }
+                    Some(wheel::Action::Merge(page)) => {
                     // All dragged pictures into one PDF, in drag order. Same check and notices as a conversion.
                     let first = files.first().cloned().unwrap_or_default();
-                    std::thread::spawn(move || match pdfmake::merge_pdf(&files, pdfmake::PageSize::Original) {
+                    std::thread::spawn(move || match pdfmake::merge_pdf(&files, page_size(page)) {
                         Ok(out) => {
                             eprintln!("converted: {}", out.display());
                             if let Err(problem) = verify::verify(&out, Kind::Pdf) {
@@ -124,7 +137,28 @@ fn main() {
                             notify::show("Cyclone: conversion failed", &notify::failure_text(&first, Kind::MergePdf, &e));
                         }
                     });
-                } else if let Some(target) = picked {
+                    }
+                    Some(wheel::Action::SinglePdfs(page)) => {
+                        // One PDF per picture, one page each, at the chosen size. Same check and notices as a conversion.
+                        std::thread::spawn(move || {
+                            for file in files {
+                                match pdfmake::image_pdf(&file, page_size(page)) {
+                                    Ok(out) => {
+                                        eprintln!("converted: {}", out.display());
+                                        if let Err(problem) = verify::verify(&out, Kind::Pdf) {
+                                            eprintln!("check failed for {}: {problem}", out.display());
+                                            notify::show("Cyclone: check the new file", &notify::damaged_text(&file, Kind::Pdf, &problem));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        eprintln!("convert failed for {}: {e}", file.display());
+                                        notify::show("Cyclone: conversion failed", &notify::failure_text(&file, Kind::Pdf, &e));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    Some(wheel::Action::Convert(target)) => {
                     // One thread, files in order: two files can map to the same output name, which must not race.
                     // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.
                     std::thread::spawn(move || {
@@ -148,6 +182,8 @@ fn main() {
                             }
                         }
                     });
+                    }
+                    None => {}
                 }
             }
         }

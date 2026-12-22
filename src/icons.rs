@@ -3,6 +3,7 @@
 
 use std::f64::consts::PI;
 
+use objc2::rc::Retained;
 use objc2_app_kit::{NSBezierPath, NSColor, NSLineCapStyle};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -181,8 +182,17 @@ fn shapes(kind: Kind) -> Vec<Shape> {
             line(&[(0.42, 0.34), (0.78, 0.90)]),
             line(&[(0.58, 0.34), (0.22, 0.90)]),
         ],
-        // Placeholder until the wheel icon work lands: MERGE PDF shows the PDF icon.
-        Kind::MergePdf => shapes(Kind::Pdf),
+        // Two pages join into one big page: several pictures become one PDF.
+        Kind::MergePdf => vec![
+            closed(&[(0.06, 0.30), (0.40, 0.30), (0.40, 0.78), (0.06, 0.78)]),
+            closed(&[(0.16, 0.16), (0.46, 0.16), (0.46, 0.66), (0.16, 0.66)]),
+            line(&[(0.52, 0.50), (0.64, 0.50)]),
+            line(&[(0.58, 0.56), (0.64, 0.50), (0.58, 0.44)]),
+            closed(&[(0.70, 0.08), (0.94, 0.08), (0.94, 0.92), (0.70, 0.92)]),
+            line(&[(0.76, 0.70), (0.88, 0.70)]),
+            line(&[(0.76, 0.54), (0.88, 0.54)]),
+            line(&[(0.76, 0.38), (0.88, 0.38)]),
+        ],
         Kind::AirDrop => vec![
             Shape::Dot((0.50, 0.36), 0.05),
             arc((0.50, 0.36), 0.20, 40.0, 140.0),
@@ -249,11 +259,47 @@ fn brush(pts: &[Pt], seed: usize, size: f64, to_screen: &impl Fn(Pt) -> (f64, f6
     }
 }
 
+/// The page-size choices of the ring beside a PDF slice. ORIGINAL is the picture's own frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Original,
+    A4,
+    A5,
+    A6,
+}
+
+fn page_shapes(page: Page) -> Vec<Shape> {
+    match page {
+        Page::Original => vec![
+            frame(0.06, 0.22, 0.94, 0.78),
+            Shape::Dot((0.30, 0.61), 0.08),
+            line(&[(0.12, 0.30), (0.38, 0.52), (0.55, 0.38), (0.70, 0.48), (0.88, 0.30)]),
+        ],
+        Page::A4 => vec![frame(0.22, 0.05, 0.78, 0.95), line(&[(0.34, 0.74), (0.66, 0.74)]), line(&[(0.34, 0.60), (0.66, 0.60)])],
+        Page::A5 => vec![frame(0.30, 0.15, 0.70, 0.85), line(&[(0.40, 0.62), (0.60, 0.62)])],
+        Page::A6 => vec![frame(0.36, 0.25, 0.64, 0.75)],
+    }
+}
+
 /// Draws the icon for `kind` centred on `center`, `size` points square. White ink on a soft dark shadow.
 pub fn draw(kind: Kind, center: NSPoint, size: f64) {
     let shapes = shapes(kind);
     pass(&shapes, size, center, (size * 0.025, -size * 0.035), &NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.45));
     pass(&shapes, size, center, (0.0, 0.0), &NSColor::whiteColor());
+}
+
+/// Draws the icon for `kind` in one solid colour `rgb` (0 to 1 each), no shadow: for the pale MERGE PDF slice.
+pub fn draw_ink(kind: Kind, center: NSPoint, size: f64, rgb: (f64, f64, f64)) {
+    pass(&shapes(kind), size, center, (0.0, 0.0), &ink(rgb));
+}
+
+/// Draws a page-size icon in colour `rgb`, no shadow: for the ring items.
+pub fn draw_page(page: Page, center: NSPoint, size: f64, rgb: (f64, f64, f64)) {
+    pass(&page_shapes(page), size, center, (0.0, 0.0), &ink(rgb));
+}
+
+fn ink(rgb: (f64, f64, f64)) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(rgb.0, rgb.1, rgb.2, 1.0)
 }
 
 #[cfg(test)]
