@@ -9,6 +9,7 @@ mod formats;
 mod icons;
 mod monitor;
 mod notify;
+mod pdfmake;
 mod pdftext;
 mod cutout;
 mod tools;
@@ -107,6 +108,22 @@ fn main() {
                 if picked == Some(Kind::AirDrop) {
                     // Main thread: the sharing service needs it, and the conversion thread must not wait on it.
                     airdrop::send(&files);
+                } else if picked == Some(Kind::MergePdf) {
+                    // All dragged pictures into one PDF, in drag order. Same check and notices as a conversion.
+                    let first = files.first().cloned().unwrap_or_default();
+                    std::thread::spawn(move || match pdfmake::merge_pdf(&files, pdfmake::PageSize::Original) {
+                        Ok(out) => {
+                            eprintln!("converted: {}", out.display());
+                            if let Err(problem) = verify::verify(&out, Kind::Pdf) {
+                                eprintln!("check failed for {}: {problem}", out.display());
+                                notify::show("Cyclone: check the new file", &notify::damaged_text(&first, Kind::MergePdf, &problem));
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("merge failed: {e}");
+                            notify::show("Cyclone: conversion failed", &notify::failure_text(&first, Kind::MergePdf, &e));
+                        }
+                    });
                 } else if let Some(target) = picked {
                     // One thread, files in order: two files can map to the same output name, which must not race.
                     // Files the target does not apply to (a mixed drag) are skipped, not converted wrongly.

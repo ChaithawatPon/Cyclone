@@ -29,6 +29,8 @@ pub enum Kind {
     Mov,
     /// Not a file type: the "remove the background" slice on a picture. It writes a PNG.
     Cutout,
+    /// Not a file type: merges the dragged images into one PDF, one page per image, in drag order.
+    MergePdf,
     /// Not a file type: sends the dragged files by AirDrop. It converts nothing.
     AirDrop,
 }
@@ -82,6 +84,7 @@ impl Kind {
             Kind::Mp4 => "mp4",
             Kind::Mov => "mov",
             Kind::Cutout => "png",
+            Kind::MergePdf => "pdf",
             Kind::AirDrop => "",
         }
     }
@@ -108,35 +111,37 @@ impl Kind {
             Kind::Mp4 => "MP4",
             Kind::Mov => "MOV",
             Kind::Cutout => "CUTOUT",
+            Kind::MergePdf => "MERGE PDF",
             Kind::AirDrop => "AIRDROP",
         }
     }
 
     /// Fixed slice colour, as a hue in degrees. A table, not a hash of the label, so no two kinds
-    /// share a colour and reordering the enum never changes one.
+    /// share a colour and reordering the enum never changes one. 22 kinds at 16 degrees apart.
     pub fn hue(self) -> u32 {
         match self {
             Kind::Pdf => 0,
-            Kind::Pptx => 17,
-            Kind::Odp => 34,
-            Kind::Html => 51,
-            Kind::Json => 68,
-            Kind::Csv => 85,
-            Kind::Xlsx => 102,
-            Kind::M4a => 119,
-            Kind::Mp3 => 136,
-            Kind::Png => 153,
-            Kind::Jpeg => 170,
-            Kind::Docx => 187,
-            Kind::Odt => 204,
-            Kind::Rtf => 221,
-            Kind::Txt => 238,
-            Kind::Md => 255,
-            Kind::Mp4 => 272,
-            Kind::Mov => 289,
-            Kind::Wav => 306,
-            Kind::Cutout => 323,
-            Kind::AirDrop => 340,
+            Kind::Pptx => 16,
+            Kind::Odp => 32,
+            Kind::Html => 48,
+            Kind::Json => 64,
+            Kind::Csv => 80,
+            Kind::Xlsx => 96,
+            Kind::M4a => 112,
+            Kind::Mp3 => 128,
+            Kind::Png => 144,
+            Kind::Jpeg => 160,
+            Kind::Docx => 176,
+            Kind::Odt => 192,
+            Kind::Rtf => 208,
+            Kind::Txt => 224,
+            Kind::Md => 240,
+            Kind::Mp4 => 256,
+            Kind::Mov => 272,
+            Kind::Wav => 288,
+            Kind::Cutout => 304,
+            Kind::AirDrop => 320,
+            Kind::MergePdf => 336,
         }
     }
 
@@ -230,17 +235,29 @@ pub fn wheel_slices(files: &[PathBuf], tools: Tools) -> Vec<Kind> {
         return Vec::new();
     }
     let kinds: Vec<Kind> = files.iter().filter_map(|f| Kind::from_path(f)).collect();
+    let merge = files.len() >= 2 && files.iter().all(|f| is_merge_image(f));
     let mut out = common_targets(&kinds, tools);
-    out.truncate(MAX_SLICES - 1);
+    // Room for AirDrop, and for MERGE PDF when it is offered. Conversions are cut, those two never are.
+    out.truncate(MAX_SLICES - 1 - usize::from(merge));
+    if merge {
+        out.push(Kind::MergePdf);
+    }
     out.push(Kind::AirDrop);
     out
+}
+
+/// Image types that can be merged into one PDF. Only merging reads them: they have no other conversion.
+pub fn is_merge_image(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else { return false };
+    let ext = ext.to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "heic" | "heif" | "webp" | "tif" | "tiff" | "gif" | "bmp")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 21] = [
+    const ALL: [Kind; 22] = [
         Kind::Png,
         Kind::Jpeg,
         Kind::Docx,
@@ -261,6 +278,7 @@ mod tests {
         Kind::Mp4,
         Kind::Mov,
         Kind::Cutout,
+        Kind::MergePdf,
         Kind::AirDrop,
     ];
     const EVERYTHING: Tools = Tools { libreoffice: true, ffmpeg: true, pandoc: true, cutout: true };
@@ -386,5 +404,44 @@ mod tests {
         assert_eq!(common_targets(&[Kind::Txt, Kind::Docx], t), vec![Kind::Rtf, Kind::Html]);
         assert!(common_targets(&[Kind::Png, Kind::Csv], t).is_empty());
         assert!(common_targets(&[], t).is_empty());
+    }
+
+    #[test]
+    fn merge_slice_needs_two_or_more_images_all_mergeable() {
+        let t = Tools::default();
+        let p = |n: &str| PathBuf::from(n);
+        // Mergeable images, including the types only merging accepts.
+        assert!(wheel_slices(&[p("a.heic"), p("b.webp")], t).contains(&Kind::MergePdf));
+        assert_eq!(wheel_slices(&[p("a.heic"), p("b.webp")], t), vec![Kind::MergePdf, Kind::AirDrop]);
+        assert_eq!(wheel_slices(&[p("a.png"), p("b.jpg")], t), vec![Kind::Pdf, Kind::MergePdf, Kind::AirDrop]);
+        assert_eq!(wheel_slices(&[p("a.gif"), p("b.bmp"), p("c.tif")], t), vec![Kind::MergePdf, Kind::AirDrop]);
+        // One file, or any non-image in the selection: no merge.
+        assert!(!wheel_slices(&[p("a.png")], t).contains(&Kind::MergePdf));
+        assert!(!wheel_slices(&[p("a.png"), p("b.csv")], t).contains(&Kind::MergePdf));
+        assert!(!wheel_slices(&[p("a.png"), p("b.pdf")], t).contains(&Kind::MergePdf));
+        assert!(!wheel_slices(&[p("a.heic"), p("b.txt")], t).contains(&Kind::MergePdf));
+    }
+
+    #[test]
+    fn merge_types_are_not_file_kinds() {
+        // The new image types only merge: they get no conversion slices of their own.
+        for name in ["a.heic", "a.heif", "a.webp", "a.tif", "a.tiff", "a.gif", "a.bmp"] {
+            assert!(is_merge_image(Path::new(name)), "{name}");
+            assert_eq!(Kind::from_path(Path::new(name)), None);
+        }
+        assert!(is_merge_image(Path::new("a.JPG")));
+        assert!(!is_merge_image(Path::new("a.csv")));
+        assert_eq!(Kind::MergePdf.label(), "MERGE PDF");
+        assert_eq!(Kind::MergePdf.extension(), "pdf");
+        assert!(Kind::MergePdf.targets(EVERYTHING).is_empty());
+    }
+
+    #[test]
+    fn merge_slice_stays_within_the_cap_and_airdrop_stays_last() {
+        let files: Vec<PathBuf> = ["a.png", "b.jpg"].iter().map(PathBuf::from).collect();
+        let s = wheel_slices(&files, EVERYTHING);
+        assert!(s.len() <= MAX_SLICES);
+        assert_eq!(s.last(), Some(&Kind::AirDrop));
+        assert!(s.contains(&Kind::MergePdf));
     }
 }

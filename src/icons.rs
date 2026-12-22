@@ -181,6 +181,8 @@ fn shapes(kind: Kind) -> Vec<Shape> {
             line(&[(0.42, 0.34), (0.78, 0.90)]),
             line(&[(0.58, 0.34), (0.22, 0.90)]),
         ],
+        // Placeholder until the wheel icon work lands: MERGE PDF shows the PDF icon.
+        Kind::MergePdf => shapes(Kind::Pdf),
         Kind::AirDrop => vec![
             Shape::Dot((0.50, 0.36), 0.05),
             arc((0.50, 0.36), 0.20, 40.0, 140.0),
